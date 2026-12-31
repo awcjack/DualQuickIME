@@ -5,6 +5,14 @@ All notable changes to DualQuickIME will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Added
+- **TinyASR Cantonese** brings offline Cantonese dictation to the full app with a download of about 42 MB.
+- **Qwen3-ASR Cantonese HK 1.7B** supports Hong Kong Cantonese mixed with English. It uses Koelony’s Q8_0 GGUF export and requires a 2.2 GB download, 64-bit Android and several GB of available RAM.
+
+### Changed
+- Both new models run in the separate voice process and use the idle unload setting. Choose either in **Settings → Voice Input → Select voice model**. Existing model selections are preserved.
+
 ## [1.9.12] - 2026-10-23
 ### Added
 - Configurable Qwen model idle unload delay in Settings: 30 seconds, 1, 2 (default), 5, or 10 minutes; changes apply without restarting the keyboard

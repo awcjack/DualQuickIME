@@ -53,8 +53,11 @@ class RetiredVoiceModelsTest {
                 val names = (0 until dialog.listView.count).map {
                     dialog.listView.adapter.getItem(it).toString()
                 }
-                assertEquals(3, names.size)
-                listOf(VoiceModelType.SENSE_VOICE, VoiceModelType.QWEN3_ASR, VoiceModelType.QWEN3_ASR_1_7B).forEach {
+                assertEquals(5, names.size)
+                listOf(
+                    VoiceModelType.SENSE_VOICE, VoiceModelType.QWEN3_ASR, VoiceModelType.QWEN3_ASR_1_7B,
+                    VoiceModelType.TINYASR_YUE, VoiceModelType.QWEN3_ASR_CANTONESE_HK
+                ).forEach {
                     assertTrue(names.any { name -> name.startsWith(context.getString(it.displayNameResId)) })
                 }
                 retiredModels.forEach {

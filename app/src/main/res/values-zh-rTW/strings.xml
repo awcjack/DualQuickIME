@@ -86,7 +86,7 @@
     <string name="settings_voice_enable_desc">使用離線語音辨識（粵語/中文/英文）</string>
     <string name="settings_voice_noise_suppression">噪音抑制</string>
     <string name="settings_voice_noise_suppression_desc">過濾背景雜訊，在嘈雜環境中辨識更清晰</string>
-    <string name="settings_voice_model_unload_timeout">Qwen 模型閒置卸載時間</string>
+    <string name="settings_voice_model_unload_timeout">Qwen 或 TinyASR 模型閒置卸載時間</string>
     <string name="settings_voice_model_unload_timeout_desc">保留模型會使用較多記憶體，但可避免每次語音輸入都重新載入。記憶體不足或螢幕鎖定時，會在錄音與轉錄完成後提前卸載。</string>
     <string-array name="voice_model_unload_timeouts">
         <item>30 秒</item>
@@ -133,11 +133,15 @@
     <string name="voice_model_u2pp_conformer_yue_desc">最佳精度體積比（5.05% MER，130M 參數）- 推薦</string>
     <string name="settings_voice_delete_old_models">刪除舊語音模型</string>
     <string name="settings_voice_delete_old_model_confirm">刪除 %1$s 已下載的檔案，包括未完成的下載？</string>
-    <string name="voice_model_retired">此模型已不再提供。請選用 SenseVoice 或 Qwen3-ASR。</string>
+    <string name="voice_model_retired">此模型已不再提供。請選用其他語音模型。</string>
     <string name="voice_model_qwen3_asr_name">Qwen3-ASR 0.6B</string>
     <string name="voice_model_qwen3_asr_desc">支援粵語、英文等多種語言。需下載 942 MB，停頓後顯示文字。</string>
     <string name="voice_model_qwen3_asr_1_7b_name">Qwen3-ASR 1.7B</string>
     <string name="voice_model_qwen3_asr_1_7b_desc">較大的多語言模型，支援粵語及英文。社群 INT8 轉換版本，需下載約 2.4 GB，須使用 64 位元 Android 及充足的可用記憶體。辨識較慢，停頓後顯示文字。</string>
+    <string name="voice_model_tinyasr_yue_name">TinyASR 粵語</string>
+    <string name="voice_model_tinyasr_yue_desc">Telegram 的輕量粵語語音輸入模型。需下載約 40 MB，停頓後顯示文字。</string>
+    <string name="voice_model_qwen3_asr_cantonese_hk_name">Qwen3-ASR 香港粵語 1.7B</string>
+    <string name="voice_model_qwen3_asr_cantonese_hk_desc">支援香港粵語夾雜英文。Koelony Q8 版本，需下載約 2.2 GB，須使用 64 位元 Android 及數 GB 可用記憶體。</string>
     <string name="voice_model_requires_64_bit">Qwen3-ASR 1.7B 須使用 64 位元 Android。此裝置請選用 0.6B 模型。</string>
 
     <!-- Candidate pronunciation -->

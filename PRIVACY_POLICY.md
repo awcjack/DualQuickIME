@@ -1,6 +1,6 @@
 # Privacy Policy for DualQuickIME
 
-**Last updated:** April 2026
+**Last updated:** December 2026
 
 ## Overview
 
@@ -15,7 +15,7 @@ Specifically:
 - **No keystroke logging**: Your typed text is not recorded or stored
 - **No personal information**: We do not collect names, emails, or any identifying information
 - **No analytics**: We do not use any analytics or tracking services
-- **No network access**: The app does not require or use internet connectivity
+- The full app uses the network only for optional voice model downloads. The lite app has no internet permission.
 - **No cloud storage**: All data stays on your device
 
 ## Permissions
@@ -23,7 +23,7 @@ Specifically:
 DualQuickIME only requires the minimum permissions necessary for its features:
 
 - **Input Method Service**: Required to function as a keyboard (system permission)
-- **Internet** (optional): Only used to download the voice recognition model (~228 MB). No other network activity occurs.
+- The full app uses **Internet** to download selected voice models and **Access Network State** to respect the Wi-Fi download setting.
 - **Record Audio** (optional): Only used for voice input feature. Audio is processed entirely on-device.
 
 The app does NOT request:
@@ -59,8 +59,8 @@ DualQuickIME includes an optional clipboard history feature that allows you to a
 
 DualQuickIME includes an optional offline voice recognition feature:
 
-- **Fully offline**: All speech recognition happens on your device using Sherpa-ONNX
-- **Model download**: A one-time download of ~228 MB is required for the voice model
+- **Fully offline**: All speech recognition happens on your device
+- **Model download**: Each selected model requires a download of about 42 MB to 2.4 GB
 - **No audio transmission**: Your voice is never sent to any server
 - **Languages**: Supports Cantonese, Mandarin Chinese, and English
 - **User control**: You can:
@@ -72,10 +72,11 @@ DualQuickIME includes an optional offline voice recognition feature:
 
 DualQuickIME uses the following open-source components:
 
-- **Sherpa-ONNX**: Offline speech recognition library (https://github.com/k2-fsa/sherpa-onnx)
-  - Models are downloaded from HuggingFace (one-time download)
-  - All processing is done locally on your device
-  - No data is sent to any server
+- [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) for voice activity detection and multilingual speech recognition
+- [TinyASR](https://github.com/dkaraush/tinyasr) for Cantonese speech recognition
+- [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) for the Hong Kong Cantonese Qwen3-ASR model
+
+The app downloads model files from Hugging Face and the shared voice activity detector from GitHub. These requests contain no recordings or transcripts.
 
 No third-party analytics, advertising, or tracking services are used.
 
@@ -99,4 +100,4 @@ https://github.com/awcjack/DualQuickIME/issues
 
 ## Summary
 
-**Your privacy is fully protected. DualQuickIME processes all input locally on your device. The only network access is an optional one-time download of the voice recognition model. No personal data, keystrokes, or voice recordings are ever transmitted.**
+**Your privacy is fully protected. DualQuickIME processes all input locally on your device. Network access is limited to optional voice model downloads. No personal data, keystrokes, or voice recordings are ever transmitted.**

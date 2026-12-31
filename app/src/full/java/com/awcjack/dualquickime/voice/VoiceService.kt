@@ -8,11 +8,12 @@ import android.os.Debug
 import android.util.Log
 import com.awcjack.dualquickime.BuildConfig
 import com.k2fsa.sherpa.onnx.*
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Bound Service that owns the Qwen3-ASR Sherpa-ONNX recognizer and runs in
+ * Bound Service that owns the selected Qwen3-ASR or TinyASR recognizer and runs in
  * its own `:voice` process (declared in the manifest). The IME process binds
  * to this service via [IVoiceRecognizer] AIDL and pipes audio segments
  * across the Binder boundary for transcription.
@@ -26,19 +27,18 @@ import java.nio.ByteOrder
  * LMK can kill the model process independently while the IME keeps
  * running — the user sees a slow reload, not a vanished keyboard.
  *
- * The service is purely a model host. VAD, audio capture, OpenCC and
+ * The service is purely a model host. Segment detection, audio capture, OpenCC and
  * text post-processing all stay in the IME process where they belong.
  */
 class VoiceService : Service() {
 
     companion object {
         private const val TAG = "VoiceService"
-        private const val SAMPLE_RATE = 16000
     }
 
-    // Single Sherpa-ONNX recognizer for the lifetime of one initialize() call.
+    // Single recognizer for the lifetime of one initialize() call.
     // Guarded by [recognizerLock] — initialize/release/transcribe can race.
-    private var recognizer: OfflineRecognizer? = null
+    private var recognizer: ServiceRecognizer? = null
     private var loadedModelDir: String? = null
     private val recognizerLock = Any()
 
@@ -50,38 +50,30 @@ class VoiceService : Service() {
                     return true
                 }
                 // A new manager can bind before the old service is destroyed.
-                // Switching between 0.6B and 1.7B must replace the old weights.
+                // Switching models must replace the old weights.
                 releaseModel()
                 val loadStarted = SystemClock.elapsedRealtime()
                 return try {
-                    val qwen3Config = OfflineQwen3AsrModelConfig(
-                        convFrontend = "$modelDir/conv_frontend.onnx",
-                        encoder = "$modelDir/encoder.int8.onnx",
-                        decoder = "$modelDir/decoder.int8.onnx",
-                        tokenizer = "$modelDir/tokenizer",
-                        maxNewTokens = maxNewTokens
-                    )
-                    val modelConfig = OfflineModelConfig(
-                        qwen3Asr = qwen3Config,
-                        tokens = "",
-                        numThreads = numThreads,
-                        debug = false
-                    )
-                    val config = OfflineRecognizerConfig(
-                        modelConfig = modelConfig,
-                        decodingMethod = "greedy_search"
-                    )
-                    // Use the file-based constructor: Sherpa 1.13.8 opens the
-                    // ONNX paths directly, avoiding temporary full-file copies.
-                    // Do not add a dummy decode to the startup path.
-                    recognizer = OfflineRecognizer(config = config)
+                    val dir = File(modelDir)
+                    recognizer = when (dir.name) {
+                        VoiceModelType.TINYASR_YUE.modelDir ->
+                            CantoneseRecognizer(dir, tiny = true, threads = numThreads)
+                        VoiceModelType.QWEN3_ASR_CANTONESE_HK.modelDir ->
+                            CantoneseRecognizer(dir, tiny = false, threads = numThreads)
+                        VoiceModelType.QWEN3_ASR.modelDir, VoiceModelType.QWEN3_ASR_1_7B.modelDir ->
+                            SherpaQwenRecognizer(modelDir, numThreads, maxNewTokens)
+                        else -> return false
+                    }
                     loadedModelDir = modelDir
                     if (BuildConfig.DEBUG) {
-                        Log.i(TAG, "Qwen3-ASR loaded in ${SystemClock.elapsedRealtime() - loadStarted}ms (numThreads=$numThreads, maxNewTokens=$maxNewTokens, PSS=${Debug.getPss() / 1024}MiB)")
+                        Log.i(TAG, "${dir.name} loaded in ${SystemClock.elapsedRealtime() - loadStarted}ms (numThreads=$numThreads, maxNewTokens=$maxNewTokens, PSS=${Debug.getPss() / 1024}MiB)")
                     }
                     true
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to initialize Qwen3-ASR in :voice process", e)
+                    Log.e(TAG, "Failed to initialize recognizer in :voice process", e)
+                    false
+                } catch (e: LinkageError) {
+                    Log.e(TAG, "Could not load native voice library", e)
                     false
                 }
             }
@@ -97,20 +89,14 @@ class VoiceService : Service() {
             val rec = recognizer ?: return@synchronized ""
             try {
                 // Unpack little-endian int16 bytes back to the float range
-                // Sherpa-ONNX wants. The IME packed these from its existing
+                // the recognizer expects. The IME packed these from its existing
                 // int16 AudioRecord samples, so the round-trip is lossless.
                 val sampleCount = pcm16le.size / 2
                 val shortBuf = ByteBuffer.wrap(pcm16le)
                     .order(ByteOrder.LITTLE_ENDIAN)
                     .asShortBuffer()
                 val floats = FloatArray(sampleCount) { shortBuf.get(it) / 32768.0f }
-                val stream = rec.createStream()
-                stream.acceptWaveform(floats, SAMPLE_RATE)
-                rec.decode(stream)
-                val text = rec.getResult(stream).text.trim()
-                stream.release()
-                if (BuildConfig.DEBUG) Log.i(TAG, "Qwen3-ASR after transcription: PSS=${Debug.getPss() / 1024}MiB")
-                text
+                rec.transcribe(floats)
             } catch (e: Exception) {
                 Log.e(TAG, "transcribe() failed", e)
                 ""
@@ -120,13 +106,13 @@ class VoiceService : Service() {
         override fun releaseModel() {
             synchronized(recognizerLock) {
                 try {
-                    recognizer?.release()
+                    recognizer?.close()
                 } catch (e: Exception) {
-                    if (BuildConfig.DEBUG) Log.w(TAG, "recognizer.release() threw: ${e.message}")
+                    if (BuildConfig.DEBUG) Log.w(TAG, "recognizer.close() threw: ${e.message}")
                 }
                 recognizer = null
                 loadedModelDir = null
-                if (BuildConfig.DEBUG) Log.i(TAG, "Qwen3-ASR released; :voice process can now drop back to a few MB")
+                if (BuildConfig.DEBUG) Log.i(TAG, "Recognizer released; :voice process can now drop back to a few MB")
             }
         }
 
@@ -143,4 +129,40 @@ class VoiceService : Service() {
         binder.releaseModel()
         super.onDestroy()
     }
+}
+
+internal interface ServiceRecognizer : AutoCloseable {
+    fun transcribe(samples: FloatArray): String
+}
+
+private class SherpaQwenRecognizer(modelDir: String, threads: Int, maxNewTokens: Int) : ServiceRecognizer {
+    // File paths avoid full-file copies. Keep startup free of dummy decodes.
+    private val recognizer = OfflineRecognizer(config = OfflineRecognizerConfig(
+        modelConfig = OfflineModelConfig(
+            qwen3Asr = OfflineQwen3AsrModelConfig(
+                convFrontend = "$modelDir/conv_frontend.onnx",
+                encoder = "$modelDir/encoder.int8.onnx",
+                decoder = "$modelDir/decoder.int8.onnx",
+                tokenizer = "$modelDir/tokenizer",
+                maxNewTokens = maxNewTokens
+            ),
+            tokens = "",
+            numThreads = threads,
+            debug = false
+        ),
+        decodingMethod = "greedy_search"
+    ))
+
+    override fun transcribe(samples: FloatArray): String {
+        val stream = recognizer.createStream()
+        try {
+            stream.acceptWaveform(samples, 16000)
+            recognizer.decode(stream)
+            return recognizer.getResult(stream).text.trim()
+        } finally {
+            stream.release()
+        }
+    }
+
+    override fun close() = recognizer.release()
 }

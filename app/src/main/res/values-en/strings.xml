@@ -72,7 +72,7 @@
     <string name="settings_voice_enable_desc">Speak to type using offline recognition (Cantonese/Chinese/English)</string>
     <string name="settings_voice_noise_suppression">Noise suppression</string>
     <string name="settings_voice_noise_suppression_desc">Filter background noise for clearer recognition in noisy places</string>
-    <string name="settings_voice_model_unload_timeout">Unload Qwen model after</string>
+    <string name="settings_voice_model_unload_timeout">Unload Qwen or TinyASR after</string>
     <string name="settings_voice_model_unload_timeout_desc">Keeping the model ready uses more RAM but avoids reloading between voice sessions. It unloads sooner when memory is low or the screen locks, after recording and transcription finish.</string>
     <string-array name="voice_model_unload_timeouts">
         <item>30 seconds</item>
