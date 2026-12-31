@@ -54,6 +54,8 @@ class VoiceInputManager(private val context: Context) {
     companion object {
         private const val TAG = "VoiceInputManager"
         private const val SAMPLE_RATE = 16000
+        private const val VAD_WINDOW = 512
+        private const val MAX_SPEECH_SECONDS = 30
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
 
@@ -459,9 +461,9 @@ class VoiceInputManager(private val context: Context) {
                     model = vadModelPath,
                     threshold = 0.5f,
                     minSilenceDuration = 0.5f,  // 500ms silence to detect endpoint
-                    minSpeechDuration = 0.25f,  // Minimum 250ms speech
-                    windowSize = 512,
-                    maxSpeechDuration = 30.0f   // Maximum 30s per segment
+                    minSpeechDuration = 0.16f,  // Five windows let short syllables like 點 through.
+                    windowSize = VAD_WINDOW,
+                    maxSpeechDuration = MAX_SPEECH_SECONDS.toFloat()
                 ),
                 sampleRate = SAMPLE_RATE,
                 numThreads = 1
@@ -921,9 +923,6 @@ class VoiceInputManager(private val context: Context) {
             clearInterimAudio()
             lastInterimMs = 0L
 
-            // Reset VAD state to clear any leftover segments from previous recordings
-            vad?.reset()
-
             if (!shouldStart()) {
                 stopRecording()
                 return false
@@ -1347,7 +1346,8 @@ class VoiceInputManager(private val context: Context) {
 
     private fun processAudioWithVad(continuous: Boolean, isCurrent: () -> Boolean) {
         val detector = vad ?: return
-        val buffer = ShortArray(512)
+        val buffer = ShortArray(VAD_WINDOW)
+        val onset = SpeechOnsetBuffer(SAMPLE_RATE)
         val interim = supportsInterim()
         var revision = audioRevision.get()
         var lastStart = -1
@@ -1358,6 +1358,15 @@ class VoiceInputManager(private val context: Context) {
         val decoder = if (continuous && !interim) Executors.newSingleThreadExecutor() else null
         val outstanding = ArrayDeque<Future<*>>()
 
+        fun resetDetector() {
+            detector.reset()
+            // Give Silero a silent baseline even when speech starts on the first read.
+            // This is synthetic silence, so it adds no microphone startup delay.
+            detector.acceptWaveform(FloatArray(VAD_WINDOW))
+            onset.reset()
+            lastStart = -1
+        }
+
         fun drainSegments() {
             while (!detector.empty() && isCurrent()) {
                 val segment = detector.front()
@@ -1366,10 +1375,14 @@ class VoiceInputManager(private val context: Context) {
                 if (segment.samples.isEmpty() || segment.start == lastStart) continue
                 lastStart = segment.start
                 if (interim) clearInterimAudio()
+                // Sherpa's sample offsets include the initial silent window.
+                val audio = onset.restore(
+                    segment.start - VAD_WINDOW, segment.samples, SAMPLE_RATE * MAX_SPEECH_SECONDS
+                )
                 val captured = revision
                 val decode = Runnable {
                     if (!isCurrent() || !isCurrentAudio(captured)) return@Runnable
-                    val raw = recognizeSegment(segment.samples)
+                    val raw = recognizeSegment(audio)
                     val text = if (raw.isEmpty()) "" else processRecognizedText(raw)
                     if (isCurrent() && isCurrentAudio(captured)) {
                         onResultCallback?.invoke(text, true, captured)
@@ -1385,6 +1398,7 @@ class VoiceInputManager(private val context: Context) {
         }
 
         try {
+            resetDetector()
             while (isRecording && isCurrent()) {
                 val count = audioRecord?.read(buffer, 0, buffer.size) ?: break
                 if (count <= 0) {
@@ -1393,11 +1407,11 @@ class VoiceInputManager(private val context: Context) {
                 }
                 if (!isCurrentAudio(revision)) {
                     revision = audioRevision.get()
-                    detector.reset()
-                    lastStart = -1
+                    resetDetector()
                 }
                 val samples = FloatArray(count) { buffer[it] / 32768.0f }
                 detector.acceptWaveform(samples)
+                onset.accept(samples, detector.isSpeechDetected())
                 if (interim) {
                     appendInterimChunk(samples, samples.any { abs(it) >= INTERIM_VOICE_THRESHOLD })
                 }

@@ -37,13 +37,27 @@ class VoiceEditorTest {
         }
         private var index = 0
         private var ready = false
-        @Implementation fun reset() = Unit
-        @Implementation fun acceptWaveform(samples: FloatArray) { ready = samples.isNotEmpty() && ++index <= 2 }
+        @Implementation fun reset() { index = -1 }
+        @Implementation fun acceptWaveform(samples: FloatArray) {
+            if (++index == 0) {
+                check(samples.size == 512 && samples.all { it == 0f })
+            }
+            ready = index in 1..2
+        }
+        @Implementation fun isSpeechDetected() = ready
         @Implementation fun empty() = !ready
         @Implementation fun front() = SpeechSegment(index * 512, floatArrayOf(0.1f))
         @Implementation fun pop() { ready = false }
         @Implementation fun flush() { ready = index == 3 }
         @Implementation fun release() = Unit
+    }
+
+    @Test fun simplifiedAndTraditionalResultsKeepDimInTheEditor() {
+        withDictation(phrases = listOf("点解", "點")) { _, editor, overlay, unblock ->
+            unblock.countDown()
+            awaitUi { editor.editable.toString() == "點解點" }
+            ReflectionHelpers.getField<View>(overlay, "resetCancelButton").performClick()
+        }
     }
 
     @Test fun slowDecodeKeepsCapturingAndStopInsertsOnlyTheTrailingPhrase() {
@@ -108,6 +122,7 @@ class VoiceEditorTest {
 
     private fun withDictation(
         continuous: Boolean = true,
+        phrases: List<String> = listOf("你好", "你好", "再見"),
         test: (DualQuickInputMethodService, BaseInputConnection, VoiceInputView, CountDownLatch) -> Unit
     ) {
         val context = RuntimeEnvironment.getApplication()
@@ -135,7 +150,7 @@ class VoiceEditorTest {
                 override fun releaseModel() = Unit
                 override fun transcribe(pcm16le: ByteArray): String {
                     check(unblock.await(10, TimeUnit.SECONDS))
-                    return if (++index <= 2) "你好" else "再見"
+                    return phrases[index++]
                 }
             })
             ReflectionHelpers.setField(service, "voiceInputManager", manager)

@@ -5,6 +5,11 @@ All notable changes to DualQuickIME will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.16] - 2026-12-31
+### Fixed
+- Voice input keeps up to 200 ms of audio from before the detected start of speech to avoid clipping the first syllable, such as 點 in 點解.
+- Reduced the minimum speech duration from 250 ms to 160 ms so short words such as 點 are less likely to be skipped when spoken alone.
+
 ## [1.9.15] - 2026-12-31
 ### Fixed
 - Voice input preserves 點 and 点 in phrases such as 點解, 你點睇 and 幾點鐘.
