@@ -10,6 +10,7 @@ import java.io.*
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
 import kotlin.concurrent.thread
 
 /**
@@ -67,6 +68,10 @@ object ModelDownloadManager {
     // replace an already-downloaded model. No external .onnx.data files needed.
     private const val QWEN3_ASR_1_7B_BASE_URL = "https://huggingface.co/thieunv-asilla/sherpa-onnx-qwen3-asr-1.7B-int8/resolve/69eb686fd94a4a865bb5340a3d6ac0d7f1fec0d5"
 
+    private const val TINYASR_BASE_URL = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models"
+    // Koelony's Q8_0 export of the same v2.1 HK fine-tune as the Apple MLX package.
+    private const val QWEN_HK_BASE_URL = "https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF/resolve/6350177ab0277522b1f134c6e77d4770ed13ff2f/transcribe-cpp"
+
     // Model version markers - increment to force re-download of existing files
     // This handles cases where model format changes but file sizes are similar
     private const val WHISPER_CANTONESE_VERSION = "v5"
@@ -86,8 +91,23 @@ object ModelDownloadManager {
         val filename: String,
         val expectedSize: Long,
         val sha256: String,  // SHA-256 checksum in lowercase hex
-        val verify: Boolean = false
-    )
+        val verify: Boolean = false,
+        val expandedSize: Long? = null
+    ) {
+        val remoteName get() = if (expandedSize == null) filename else "$filename.gz"
+        // For an unpacked model, report the download size, not its larger disk footprint.
+        fun downloadedBytes(file: File): Long = when {
+            expandedSize == null -> file.length()
+            isInstalled(file) -> expectedSize
+            else -> 0L
+        }
+
+        fun isInstalled(file: File): Boolean = file.isFile && when {
+            expandedSize != null -> file.length() == expandedSize
+            verify -> file.length() == expectedSize
+            else -> file.length() >= (expectedSize * SIZE_TOLERANCE).toLong()
+        }
+    }
 
     /**
      * Get the version string for a model type.
@@ -171,6 +191,16 @@ object ModelDownloadManager {
         ModelFile("tokenizer/merges.txt", 1_671_853L, "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5", verify = true)
     )
 
+    // TinyASR uses its own matching Silero model internally, separate from
+    // the shared Sherpa VAD that endpoints the microphone audio.
+    private val TINYASR_FILES = listOf(
+        ModelFile("yue.tzf", 39_728_127L, "8e7cce5aed5c546930259bb7f0eb5073b72194c2a403775b5b30e00c32fec29e", verify = true, expandedSize = 44_359_429L),
+        ModelFile("silero_vad.onnx", 1_936_861L, "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13", verify = true, expandedSize = 2_204_103L)
+    )
+    private val QWEN_HK_FILES = listOf(
+        ModelFile(CantoneseRecognizer.HK_MODEL, 2_185_030_784L, "d5f32755d39a97df4300cd469b9b301c097dd018f550f83ab552d4715a38735c", verify = true)
+    )
+
     // VAD model file with checksum
     // SHA-256 from official k2-fsa/sherpa-onnx release
     private val VAD_FILE = ModelFile(VAD_MODEL_FILE, 630_000L, "b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8")  // ~630 KB - placeholder
@@ -210,7 +240,7 @@ object ModelDownloadManager {
         // (see downloadFile + ModelFile.verify).
         val modelReady = files.all { modelFile ->
             val file = File(modelDir, modelFile.filename)
-            file.exists() && file.length() >= (modelFile.expectedSize * SIZE_TOLERANCE).toLong()
+            modelFile.isInstalled(file)
         }
 
         // Check version for models that track it
@@ -236,6 +266,15 @@ object ModelDownloadManager {
         return isModelDownloaded(context, VoiceModelType.SENSE_VOICE)
     }
 
+    private fun totalSize(modelType: VoiceModelType): Long = when (modelType) {
+        VoiceModelType.TINYASR_YUE, VoiceModelType.QWEN3_ASR_CANTONESE_HK -> modelType.sizeBytes + VAD_FILE.expectedSize
+        VoiceModelType.SENSE_VOICE -> SENSEVOICE_TOTAL_SIZE
+        VoiceModelType.WHISPER_CANTONESE -> WHISPER_CANTONESE_TOTAL_SIZE
+        VoiceModelType.U2PP_CONFORMER_YUE -> U2PP_CONFORMER_YUE_TOTAL_SIZE
+        VoiceModelType.QWEN3_ASR -> QWEN3_ASR_TOTAL_SIZE
+        VoiceModelType.QWEN3_ASR_1_7B -> QWEN3_ASR_1_7B_TOTAL_SIZE
+    }
+
     /**
      * Get download progress for a specific model type.
      */
@@ -245,20 +284,12 @@ object ModelDownloadManager {
 
         val files = getModelFiles(modelType)
 
-        val totalSize = when (modelType) {
-            VoiceModelType.SENSE_VOICE -> SENSEVOICE_TOTAL_SIZE
-            VoiceModelType.WHISPER_CANTONESE -> WHISPER_CANTONESE_TOTAL_SIZE
-            VoiceModelType.U2PP_CONFORMER_YUE -> U2PP_CONFORMER_YUE_TOTAL_SIZE
-            VoiceModelType.QWEN3_ASR -> QWEN3_ASR_TOTAL_SIZE
-            VoiceModelType.QWEN3_ASR_1_7B -> QWEN3_ASR_1_7B_TOTAL_SIZE
-        }
+        val totalSize = totalSize(modelType)
 
         if (modelDir.exists()) {
             files.forEach { modelFile ->
                 val file = File(modelDir, modelFile.filename)
-                if (file.exists()) {
-                    downloaded += file.length()
-                }
+                downloaded += modelFile.downloadedBytes(file)
             }
         }
 
@@ -289,7 +320,7 @@ object ModelDownloadManager {
                 }
                 // The 1.7B weights and inference buffers exceed a 32-bit
                 // process address space. Reject before downloading 2.4 GB.
-                if (modelType == VoiceModelType.QWEN3_ASR_1_7B && !android.os.Process.is64Bit()) {
+                if (modelType.requires64Bit && !android.os.Process.is64Bit()) {
                     callback.onError(context.getString(R.string.voice_model_requires_64_bit))
                     return@thread
                 }
@@ -309,6 +340,8 @@ object ModelDownloadManager {
                 val files = getModelFiles(modelType)
 
                 val baseUrl = when (modelType) {
+                    VoiceModelType.TINYASR_YUE -> TINYASR_BASE_URL
+                    VoiceModelType.QWEN3_ASR_CANTONESE_HK -> QWEN_HK_BASE_URL
                     VoiceModelType.SENSE_VOICE -> SENSEVOICE_BASE_URL
                     VoiceModelType.WHISPER_CANTONESE -> getWhisperCantoneseBaseUrl()
                     VoiceModelType.U2PP_CONFORMER_YUE -> U2PP_CONFORMER_YUE_BASE_URL
@@ -316,18 +349,12 @@ object ModelDownloadManager {
                     VoiceModelType.QWEN3_ASR_1_7B -> QWEN3_ASR_1_7B_BASE_URL
                 }
 
-                val totalSize = when (modelType) {
-                    VoiceModelType.SENSE_VOICE -> SENSEVOICE_TOTAL_SIZE
-                    VoiceModelType.WHISPER_CANTONESE -> WHISPER_CANTONESE_TOTAL_SIZE
-                    VoiceModelType.U2PP_CONFORMER_YUE -> U2PP_CONFORMER_YUE_TOTAL_SIZE
-                    VoiceModelType.QWEN3_ASR -> QWEN3_ASR_TOTAL_SIZE
-                    VoiceModelType.QWEN3_ASR_1_7B -> QWEN3_ASR_1_7B_TOTAL_SIZE
-                }
+                val totalSize = totalSize(modelType)
 
-                // Guard: ensure there's room before writing up to ~1 GB to
-                // internal storage. usableSpace == 0 (unknown) is not a failure.
+                // Compressed downloads coexist with their output during installation.
+                val requiredSpace = totalSize + files.sumOf { it.expandedSize ?: 0L }
                 val freeSpace = context.filesDir.usableSpace
-                if (freeSpace in 1 until totalSize) {
+                if (freeSpace in 1 until requiredSpace) {
                     callback.onError(context.getString(R.string.voice_download_insufficient_space))
                     return@thread
                 }
@@ -366,9 +393,8 @@ object ModelDownloadManager {
 
                     // Skip if already present at (approximately) the expected
                     // size and the version is current. Size-only — no hashing.
-                    if (!needsUpdate && targetFile.exists() &&
-                        targetFile.length() >= (modelFile.expectedSize * SIZE_TOLERANCE).toLong()) {
-                        totalDownloaded += targetFile.length()
+                    if (!needsUpdate && modelFile.isInstalled(targetFile)) {
+                        totalDownloaded += modelFile.downloadedBytes(targetFile)
                         callback.onProgress(totalDownloaded, totalSize, modelFile.filename)
                         continue
                     }
@@ -377,7 +403,7 @@ object ModelDownloadManager {
                         Log.i(TAG, "Downloading ${modelType.id} ${modelFile.filename}...")
                     }
                     totalDownloaded = downloadFile(
-                        "$baseUrl/${modelFile.filename}",
+                        "$baseUrl/${modelFile.remoteName}",
                         targetFile,
                         modelFile.expectedSize,
                         modelFile.sha256,
@@ -385,7 +411,8 @@ object ModelDownloadManager {
                         totalDownloaded,
                         totalSize,
                         modelFile.filename,
-                        callback
+                        callback,
+                        modelFile.expandedSize
                     )
                 }
 
@@ -511,6 +538,8 @@ object ModelDownloadManager {
      */
     private fun getModelFiles(modelType: VoiceModelType): List<ModelFile> {
         return when (modelType) {
+            VoiceModelType.TINYASR_YUE -> TINYASR_FILES
+            VoiceModelType.QWEN3_ASR_CANTONESE_HK -> QWEN_HK_FILES
             VoiceModelType.SENSE_VOICE -> SENSEVOICE_FILES
             VoiceModelType.WHISPER_CANTONESE -> WHISPER_CANTONESE_FILES
             VoiceModelType.U2PP_CONFORMER_YUE -> U2PP_CONFORMER_YUE_FILES
@@ -553,7 +582,8 @@ object ModelDownloadManager {
         currentTotal: Long,
         totalSize: Long,
         filename: String,
-        callback: DownloadCallback
+        callback: DownloadCallback,
+        expandedSize: Long? = null
     ): Long {
         // Ensure the parent directory exists. Required for nested paths like
         // "tokenizer/merges.txt" whose parent the caller's single mkdirs() missed.
@@ -643,8 +673,10 @@ object ModelDownloadManager {
             }
         }
 
-        if (targetFile.exists()) targetFile.delete()
-        if (!tempFile.renameTo(targetFile)) {
+        if (expandedSize != null) {
+            installGzip(tempFile, targetFile, expandedSize)
+            tempFile.delete()
+        } else if (!tempFile.renameTo(targetFile)) {
             throw IOException("Failed to move downloaded file to final location")
         }
 
@@ -654,12 +686,29 @@ object ModelDownloadManager {
         return totalDownloaded
     }
 
+    /** Only publish fully expanded files after the compressed SHA-256 has passed. */
+    internal fun installGzip(source: File, target: File, expandedSize: Long) {
+        val staging = File(target.parent, "${target.name}.unpacking")
+        try {
+            val count = GZIPInputStream(source.inputStream().buffered()).use { input ->
+                staging.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (count != expandedSize || !staging.renameTo(target)) {
+                throw IOException("Cannot install ${target.name} ($count bytes)")
+            }
+        } finally {
+            staging.delete()
+        }
+    }
+
     private fun openConnection(urlString: String): HttpURLConnection {
         val connection = URL(urlString).openConnection() as HttpURLConnection
         connection.connectTimeout = 30000
         connection.readTimeout = 60000
         connection.requestMethod = "GET"
         connection.setRequestProperty("User-Agent", "DualQuickIME/1.0")
+        // Resume offsets and checksums refer to the original bytes, including .gz archives.
+        connection.setRequestProperty("Accept-Encoding", "identity")
         connection.instanceFollowRedirects = true
         return connection
     }

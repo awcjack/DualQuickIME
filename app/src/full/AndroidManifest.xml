@@ -18,7 +18,7 @@
 
     <application>
         <!--
-            Qwen3-ASR runs in its own :voice process so the ~700 MB recognizer
+            TinyASR and Qwen3-ASR run in :voice so their native allocations
             can't push the IME process over the LMK threshold. The IME binds
             via IVoiceRecognizer (AIDL) and pipes audio across. Not exported;
             only this app can bind.

@@ -1,6 +1,6 @@
 package com.awcjack.dualquickime.voice
 
-/** Retention applies only to the large Qwen recognizers. */
+/** Retention applies to recognizers in the voice process. */
 internal object VoiceModelRetentionPolicy {
     const val DEFAULT_TIMEOUT_SECONDS = 120
     val timeoutOptionsSeconds = listOf(30, 60, 120, 300, 600)

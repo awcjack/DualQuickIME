@@ -1,5 +1,7 @@
 package com.awcjack.dualquickime.voice
 
+import com.awcjack.dualquickime.R
+
 /**
  * Enum representing available voice recognition models.
  * Users can select their preferred model in settings.
@@ -20,8 +22,8 @@ enum class VoiceModelType(
      */
     SENSE_VOICE(
         id = "sensevoice",
-        displayNameResId = com.awcjack.dualquickime.R.string.voice_model_sensevoice_name,
-        descriptionResId = com.awcjack.dualquickime.R.string.voice_model_sensevoice_desc,
+        displayNameResId = R.string.voice_model_sensevoice_name,
+        descriptionResId = R.string.voice_model_sensevoice_desc,
         modelDir = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
         sizeBytes = 227_000_000L,
         sizeDisplayMB = 228,
@@ -33,8 +35,8 @@ enum class VoiceModelType(
      */
     WHISPER_CANTONESE(
         id = "whisper_cantonese",
-        displayNameResId = com.awcjack.dualquickime.R.string.voice_model_whisper_cantonese_name,
-        descriptionResId = com.awcjack.dualquickime.R.string.voice_model_whisper_cantonese_desc,
+        displayNameResId = R.string.voice_model_whisper_cantonese_name,
+        descriptionResId = R.string.voice_model_whisper_cantonese_desc,
         modelDir = "sherpa-onnx-whisper-small-cantonese",
         sizeBytes = 395_000_000L,  // ~107 MB encoder + ~287 MB decoder + ~1 MB tokens
         sizeDisplayMB = 395,
@@ -46,8 +48,8 @@ enum class VoiceModelType(
      */
     U2PP_CONFORMER_YUE(
         id = "u2pp_conformer_yue",
-        displayNameResId = com.awcjack.dualquickime.R.string.voice_model_u2pp_conformer_yue_name,
-        descriptionResId = com.awcjack.dualquickime.R.string.voice_model_u2pp_conformer_yue_desc,
+        displayNameResId = R.string.voice_model_u2pp_conformer_yue_name,
+        descriptionResId = R.string.voice_model_u2pp_conformer_yue_desc,
         modelDir = "sherpa-onnx-wenetspeech-yue-u2pp-conformer-ctc-zh-en-cantonese-int8-2025-09-10",
         sizeBytes = 260_000_000L,  // ~130M parameters = ~260MB model files (int8)
         sizeDisplayMB = 260,
@@ -63,8 +65,8 @@ enum class VoiceModelType(
      */
     QWEN3_ASR(
         id = "qwen3_asr",
-        displayNameResId = com.awcjack.dualquickime.R.string.voice_model_qwen3_asr_name,
-        descriptionResId = com.awcjack.dualquickime.R.string.voice_model_qwen3_asr_desc,
+        displayNameResId = R.string.voice_model_qwen3_asr_name,
+        descriptionResId = R.string.voice_model_qwen3_asr_desc,
         modelDir = "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
         sizeBytes = 987_000_000L,  // conv_frontend 42 + encoder 174 + decoder 721 + tokenizer ~4 MB
         sizeDisplayMB = 942,
@@ -78,16 +80,38 @@ enum class VoiceModelType(
      */
     QWEN3_ASR_1_7B(
         id = "qwen3_asr_1_7b",
-        displayNameResId = com.awcjack.dualquickime.R.string.voice_model_qwen3_asr_1_7b_name,
-        descriptionResId = com.awcjack.dualquickime.R.string.voice_model_qwen3_asr_1_7b_desc,
+        displayNameResId = R.string.voice_model_qwen3_asr_1_7b_name,
+        descriptionResId = R.string.voice_model_qwen3_asr_1_7b_desc,
         modelDir = "sherpa-onnx-qwen3-asr-1.7B-int8-69eb686",
         sizeBytes = 2_404_222_421L,
         sizeDisplayMB = 2293,
         isAvailable = true
+    ),
+    TINYASR_YUE(
+        id = "tinyasr_yue",
+        displayNameResId = R.string.voice_model_tinyasr_yue_name,
+        descriptionResId = R.string.voice_model_tinyasr_yue_desc,
+        modelDir = "tinyasr-yue-0b8ad96",
+        sizeBytes = 41_664_988L,
+        sizeDisplayMB = 40
+    ),
+    QWEN3_ASR_CANTONESE_HK(
+        id = "qwen3_asr_cantonese_hk",
+        displayNameResId = R.string.voice_model_qwen3_asr_cantonese_hk_name,
+        descriptionResId = R.string.voice_model_qwen3_asr_cantonese_hk_desc,
+        modelDir = "qwen3-asr-cantonese-hk-q8-6350177",
+        sizeBytes = 2_185_030_784L,
+        sizeDisplayMB = 2084
     );
 
     val isQwen3Asr: Boolean
-        get() = this == QWEN3_ASR || this == QWEN3_ASR_1_7B
+        get() = this == QWEN3_ASR || this == QWEN3_ASR_1_7B || this == QWEN3_ASR_CANTONESE_HK
+
+    val requires64Bit: Boolean
+        get() = this == QWEN3_ASR_1_7B || this == QWEN3_ASR_CANTONESE_HK
+
+    val usesVoiceService: Boolean
+        get() = isQwen3Asr || this == TINYASR_YUE
 
     companion object {
         /**

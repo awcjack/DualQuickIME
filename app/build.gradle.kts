@@ -79,6 +79,11 @@ android {
         }
     }
 
+    sourceSets.getByName("full") {
+        jniLibs.srcDir("libs/cantonese/jniLibs")
+        assets.srcDir("libs/cantonese/assets")
+    }
+
     // Generate separate APKs per ABI to reduce download size
     // arm64-v8a: Modern 64-bit devices (most common)
     // armeabi-v7a: Older 32-bit devices
@@ -98,6 +103,19 @@ android {
         // Off by default in AGP 7+; without this the .aidl file is silently
         // skipped and the Kotlin call sites fail to resolve.
         aidl = true
+    }
+}
+
+// A developer with only the older Sherpa AAR could otherwise ship a picker
+// whose Cantonese entries download successfully but cannot be loaded.
+tasks.matching { it.name.startsWith("mergeFull") && it.name.endsWith("NativeLibs") }.configureEach {
+    val nativeDir = layout.projectDirectory.dir("libs/cantonese/jniLibs")
+    doFirst {
+        for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")) {
+            check(nativeDir.file("$abi/libcantonese.so").asFile.isFile) {
+                "Missing Cantonese recognizer for $abi. Run ./setup-libs.sh before building the full app."
+            }
+        }
     }
 }
 

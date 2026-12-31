@@ -34,12 +34,11 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Download sherpa-onnx AAR
+      - name: Prepare offline speech libraries
         run: |
-          mkdir -p app/libs
-          curl -L -o app/libs/sherpa-onnx-1.13.8.aar \
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar"
-          ls -la app/libs/
+          sdkmanager "ndk;28.2.13676358"
+          rustup target add aarch64-linux-android thumbv7neon-linux-androideabi i686-linux-android x86_64-linux-android
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./setup-libs.sh
 
       - name: Clean Gradle caches
         run: |

@@ -52,19 +52,28 @@ The keyboard intelligently understands your intent and commits Chinese or Englis
 ### 🎤 Offline Voice Input
 - **Fully offline** - No internet required after model download
 - **Trilingual** - Cantonese, Mandarin Chinese, and English
-- **Model selection** - SenseVoice and Qwen3-ASR 0.6B / 1.7B
-- **On-demand download** - Models downloaded only when needed; Qwen3-ASR 1.7B uses about 2.4 GB of storage
+- **Model selection** - Choose a model under **Settings → Voice Input → Select voice model** in the full app.
+- **On-demand download** - Only the selected model and its voice activity detector are downloaded.
 - **Privacy-first** - Voice processed entirely on-device
 
-Qwen3-ASR models run in a separate voice process and release their weights after
-30 seconds of inactivity. They transcribe speech segments after a pause rather
-than showing live partial text. The 1.7B option has higher memory use and latency;
-it requires 64-bit Android and should be tested with several GB of available RAM.
+| Model | Approximate download | Best suited to |
+| --- | ---: | --- |
+| SenseVoice (default) | 228 MB | Multilingual input with interim text |
+| [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) | 42 MB | Cantonese dictation with limited storage |
+| Qwen3-ASR 0.6B | 987 MB | Multilingual input on smaller devices |
+| [Qwen3-ASR 1.7B](https://huggingface.co/thieunv-asilla/sherpa-onnx-qwen3-asr-1.7B-int8) | 2.4 GB | Multilingual input on 64-bit devices |
+| [Qwen3-ASR Cantonese HK 1.7B](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF) | 2.2 GB | Hong Kong Cantonese mixed with English on 64-bit devices |
 
-The 1.7B option uses the community [thieunv-asilla INT8 ONNX export](https://huggingface.co/thieunv-asilla/sherpa-onnx-qwen3-asr-1.7B-int8),
-pinned to revision `69eb686fd94a4a865bb5340a3d6ac0d7f1fec0d5` with SHA-256
-verification. Its quantized recognition quality can differ from the original
-Qwen model and should be evaluated with representative Cantonese-English speech.
+TinyASR uses the INT4 `yue` language pack and its matching Silero detector.
+The HK option uses Koelony’s single-file Q8_0 GGUF for transcribe.cpp, from the
+same v2.1 fine-tune as [AFewWordsFromLeo’s Apple MLX build](https://huggingface.co/AFewWordsFromLeo/Qwen3-ASR-1.7B-Cantonese-HK-MLX-8bit).
+These use different 8-bit quantizations and may produce different transcripts.
+The multilingual 1.7B option continues to use the community Sherpa-ONNX INT8 export.
+Both 1.7B models require 64-bit Android and several GB of available RAM.
+Downloads for TinyASR and both 1.7B models are pinned and checked with SHA-256.
+
+Qwen3-ASR and TinyASR show text after a pause. They run in a separate voice
+process and unload after the configured idle timeout (two minutes by default).
 
 Whisper Cantonese and U2pp-Conformer Yue are retired. Existing selections fall
 back to SenseVoice. If their files are still present, Settings shows **Delete old
@@ -147,6 +156,9 @@ Result: 我love你
 - Android Studio Arctic Fox or newer
 - JDK 17 or newer
 - Android SDK with API 34
+- For full builds, install CMake, Make, Rust with rustup, and Android NDK r28c.
+  The setup script builds native code locally and packages the runtime licenses.
+  Run it again after changes to `app/src/full/cpp` or the native dependencies.
 
 ### Build Steps
 
@@ -155,6 +167,10 @@ git clone https://github.com/awcjack/DualQuickIME.git
 cd DualQuickIME
 
 # Full version (with voice input)
+sdkmanager "ndk;28.2.13676358"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+rustup target add aarch64-linux-android thumbv7neon-linux-androideabi i686-linux-android x86_64-linux-android
+./setup-libs.sh
 ./gradlew assembleFullDebug
 
 # Lite version (no voice input, smaller APK)
@@ -191,6 +207,6 @@ MIT License - see [LICENSE](LICENSE)
 
 - Character data: [OpenVanilla Project](https://github.com/openvanilla/openvanilla)
 - Associated phrases: [OpenVanilla Project](https://github.com/openvanilla/openvanilla)
-- Voice recognition: [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx)
+- Offline recognition uses [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx), [TinyASR](https://github.com/dkaraush/tinyasr) and [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).
 - Chinese conversion: [OpenCC](https://github.com/BYVoid/OpenCC)
 - 速成/Quick input method: Based on Cangjie by Chu Bong-Foo (朱邦復)

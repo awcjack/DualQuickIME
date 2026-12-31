@@ -37,9 +37,10 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 
 /**
- * Manages voice input using Sherpa-ONNX for offline speech recognition.
+ * Manages offline voice input.
  *
  * Supported models:
+ * - TinyASR and Qwen3-ASR Cantonese HK: native Cantonese recognizers in :voice.
  * - SenseVoice: Multilingual (Cantonese, Mandarin, English, Japanese, Korean)
  * - Qwen3-ASR 0.6B / 1.7B: Multilingual INT8 exports via Sherpa-ONNX;
  *   autoregressive decode, higher latency, hosted in a separate process.
@@ -284,7 +285,7 @@ class VoiceInputManager(private val context: Context) {
     // Current model type
     private var currentModelType: VoiceModelType = VoiceModelType.DEFAULT
 
-    // Sherpa-ONNX recognizer (used for every supported model type)
+    // In-process Sherpa-ONNX recognizer
     private var recognizer: OfflineRecognizer? = null
 
     // Silero VAD (shared across all model types via Sherpa-ONNX)
@@ -353,8 +354,8 @@ class VoiceInputManager(private val context: Context) {
     // releaser thread — both can flip it between null and non-null.
     private val recognizerLock = Any()
 
-    // ── Qwen3-ASR out-of-process plumbing ─────────────────────────────────
-    // Qwen3-ASR runs inside the VoiceService in its own :voice process to
+    // ── Out-of-process recognition ───────────────────────────────────────
+    // Qwen3-ASR and TinyASR run inside VoiceService in its own :voice process to
     // keep the IME safe from LMK. The fields below model that binding.
 
     // Binder handle to the remote recognizer. Null when the service isn't
@@ -460,7 +461,7 @@ class VoiceInputManager(private val context: Context) {
      */
     fun initialize(): Boolean = modelLifecycleLock.withLock {
         if (isInitialized) return true
-        if (currentModelType == VoiceModelType.QWEN3_ASR_1_7B && !android.os.Process.is64Bit()) return false
+        if (currentModelType.requires64Bit && !android.os.Process.is64Bit()) return false
         if (!isModelAvailable()) {
             if (BuildConfig.DEBUG) {
                 Log.e(TAG, "Model files not available for ${currentModelType.id}")
@@ -492,22 +493,16 @@ class VoiceInputManager(private val context: Context) {
 
             vad = Vad(config = vadConfig)
 
-            // Initialize the appropriate recognizer. The light models live in
-            // this process; Qwen3-ASR is hosted in VoiceService and the call
-            // below leaves [recognizer] null (the binder in [voiceServiceBinder]
-            // is the real handle). Warmup happens inside the service for
-            // Qwen3-ASR, and isn't worthwhile for the sub-second CTC/Whisper
-            // models.
-            recognizer = when (currentModelType) {
-                VoiceModelType.SENSE_VOICE -> initSenseVoiceRecognizer(modelDir)
-                VoiceModelType.WHISPER_CANTONESE -> initWhisperRecognizer(modelDir)
-                VoiceModelType.U2PP_CONFORMER_YUE -> initU2ppConformerRecognizer(modelDir)
-                VoiceModelType.QWEN3_ASR, VoiceModelType.QWEN3_ASR_1_7B -> initQwen3AsrViaService(modelDir)
+            // Remote models leave recognizer null. The service owns their native handles.
+            if (currentModelType.usesVoiceService) {
+                initViaVoiceService(modelDir)
+            } else {
+                recognizer = initInProcessRecognizer(modelDir)
             }
 
             isInitialized = true
             markActivity()
-            // Idle releaser is a no-op for non-Qwen3-ASR models.
+            // Idle releaser is a no-op for in-process models.
             startIdleReleaseMonitor()
             if (BuildConfig.DEBUG) {
                 Log.i(TAG, "${currentModelType.id} recognizer initialized successfully")
@@ -519,6 +514,13 @@ class VoiceInputManager(private val context: Context) {
             }
             return false
         }
+    }
+
+    private fun initInProcessRecognizer(modelDir: String): OfflineRecognizer = when (currentModelType) {
+        VoiceModelType.SENSE_VOICE -> initSenseVoiceRecognizer(modelDir)
+        VoiceModelType.WHISPER_CANTONESE -> initWhisperRecognizer(modelDir)
+        VoiceModelType.U2PP_CONFORMER_YUE -> initU2ppConformerRecognizer(modelDir)
+        else -> error("Expected an in-process model, got ${currentModelType.id}")
     }
 
     /**
@@ -607,20 +609,10 @@ class VoiceInputManager(private val context: Context) {
     }
 
     /**
-     * Load the Qwen3-ASR recognizer in the `:voice` process via [VoiceService].
-     *
-     * Both INT8 exports use the same Sherpa-ONNX configuration: a 3-stage
-     * pipeline of conv_frontend → AuT audio encoder → Qwen3 LLM decoder with
-     * KV-cache. All of that runs out-of-process; this method just binds and
-     * asks the service to initialize with our standard tuning
-     * ([QWEN3_ASR_NUM_THREADS], [QWEN3_ASR_MAX_NEW_TOKENS]).
-     *
-     * Returns null instead of an OfflineRecognizer because the recognizer
-     * doesn't live in this process — the binder handle is held in
-     * [voiceServiceBinder] and queried directly during transcription.
+     * Load a recognizer in the `:voice` process via [VoiceService].
      * Throws on bind failure or service-side init failure.
      */
-    private fun initQwen3AsrViaService(modelDir: String): OfflineRecognizer? {
+    private fun initViaVoiceService(modelDir: String) {
         if (!bindVoiceService()) {
             throw RuntimeException("Failed to bind to :voice service")
         }
@@ -631,23 +623,14 @@ class VoiceInputManager(private val context: Context) {
         } catch (e: Exception) {
             throw RuntimeException("Remote initialize() threw: ${e.message}", e)
         }
-        if (!ok) throw RuntimeException(":voice service failed to load Qwen3-ASR")
-        return null
+        if (!ok) throw RuntimeException(":voice service failed to load ${currentModelType.id}")
     }
-
-    /**
-     * Whether the current model is hosted out-of-process in [VoiceService].
-     * Only Qwen3-ASR qualifies — the lighter recognizers stay in-process to
-     * avoid the Binder hop cost (and they're small enough to be safe there).
-     */
-    private fun usesOutOfProcessRecognizer(): Boolean =
-        currentModelType.isQwen3Asr
 
     /**
      * Eagerly bind to the `:voice` process so that when the user actually
      * taps the mic the bindService cold start (500 ms – 2 s) is already
      * paid. Safe to call from any thread; the bind runs on a background
-     * thread internally. No-op for non-Qwen3-ASR models.
+     * thread internally. No-op for in-process models.
      *
      * The bind brings up the `:voice` process and a Binder handle, but does
      * NOT load the 700 MB model — that still waits for [initialize] so we
@@ -656,7 +639,7 @@ class VoiceInputManager(private val context: Context) {
      * Idempotent: if a binding is already in place, this is a no-op.
      */
     fun prepareForModel(modelType: VoiceModelType) {
-        if (!modelType.isQwen3Asr) return
+        if (!modelType.usesVoiceService) return
         if (voiceServiceBinder != null) return
         thread(name = "VoicePreBindThread") {
             // bindVoiceService blocks on the connection latch but won't load
@@ -710,13 +693,6 @@ class VoiceInputManager(private val context: Context) {
         }
     }
 
-    /**
-     * Whether the current model is heavy enough to warrant idle release.
-     * Only Qwen3-ASR qualifies — the other recognizers are <400 MB resident
-     * and the reload cost would outweigh the memory savings.
-     */
-    private fun usesIdleRelease(): Boolean = currentModelType.isQwen3Asr
-
     /** Restart the idle grace period after model or microphone activity. */
     private fun markActivity() {
         lastActivityMillis = SystemClock.elapsedRealtime()
@@ -724,7 +700,7 @@ class VoiceInputManager(private val context: Context) {
 
     @Synchronized
     private fun startIdleReleaseMonitor() {
-        if (!usesIdleRelease() || idleReleaseThread != null) return
+        if (!currentModelType.usesVoiceService || idleReleaseThread != null) return
         val monitor = thread(name = "VoiceIdleReleaseThread", start = false) {
             val self = Thread.currentThread()
             try {
@@ -748,7 +724,7 @@ class VoiceInputManager(private val context: Context) {
 
     /** Evaluate retention on the background monitor without waiting for native work. */
     private fun checkIdleRelease() {
-        if (!usesIdleRelease() || !modelLifecycleLock.tryLock()) return
+        if (!currentModelType.usesVoiceService || !modelLifecycleLock.tryLock()) return
         try {
             // Capture can continue flushing VAD after isRecording becomes false.
             if (isRecording || captureWorkers.get() != 0) return
@@ -789,13 +765,13 @@ class VoiceInputManager(private val context: Context) {
      * VAD, OpenCC and audio recording state alive. The next call to
      * [ensureRecognizerLoaded] rebuilds it.
      *
-     * For Qwen3-ASR this asks the bound service to free its native handle;
+     * For remote models this asks the bound service to free its native handle;
      * the `:voice` process stays alive (we keep the binding) so the next
      * load doesn't have to wait for process startup again. The OS is free
      * to reclaim the empty process if memory pressure spikes.
      */
     private fun releaseRecognizerOnly() = modelLifecycleLock.withLock {
-        if (usesOutOfProcessRecognizer()) {
+        if (currentModelType.usesVoiceService) {
             try {
                 voiceServiceBinder?.releaseModel()
             } catch (e: Exception) {
@@ -823,14 +799,14 @@ class VoiceInputManager(private val context: Context) {
      * before audio capture begins so the reload cost happens up front
      * rather than mid-utterance.
      *
-     * For Qwen3-ASR the actual model lives in the `:voice` process; this
+     * For remote models the actual model lives in the `:voice` process; this
      * method asks the bound service to re-initialize after a previous
      * [releaseRecognizerOnly] told it to drop the model.
      */
     private fun ensureRecognizerLoaded(): Boolean {
         if (!isInitialized) return false
 
-        if (usesOutOfProcessRecognizer()) {
+        if (currentModelType.usesVoiceService) {
             // Out-of-process path: rebind if the binder is gone, then ask
             // the service to reload the model if it isn't currently loaded.
             if (!bindVoiceService()) return false
@@ -842,7 +818,7 @@ class VoiceInputManager(private val context: Context) {
                     val modelDir = File(context.filesDir, currentModelType.modelDir).absolutePath
                     val ok = binder.initialize(modelDir, QWEN3_ASR_NUM_THREADS, QWEN3_ASR_MAX_NEW_TOKENS)
                     if (ok && BuildConfig.DEBUG) {
-                        Log.i(TAG, "Qwen3-ASR reloaded in :voice process after idle release")
+                        Log.i(TAG, "${currentModelType.id} reloaded in :voice process after idle release")
                     }
                     ok
                 }
@@ -856,13 +832,7 @@ class VoiceInputManager(private val context: Context) {
             if (recognizer != null) return true
             return try {
                 val modelDir = File(context.filesDir, currentModelType.modelDir).absolutePath
-                recognizer = when (currentModelType) {
-                    VoiceModelType.SENSE_VOICE -> initSenseVoiceRecognizer(modelDir)
-                    VoiceModelType.WHISPER_CANTONESE -> initWhisperRecognizer(modelDir)
-                    VoiceModelType.U2PP_CONFORMER_YUE -> initU2ppConformerRecognizer(modelDir)
-                    VoiceModelType.QWEN3_ASR, VoiceModelType.QWEN3_ASR_1_7B ->
-                        error("Qwen3-ASR is hosted out-of-process; unreachable")
-                }
+                recognizer = initInProcessRecognizer(modelDir)
                 if (BuildConfig.DEBUG) {
                     Log.i(TAG, "Recognizer reloaded after idle release")
                 }
@@ -1272,7 +1242,7 @@ class VoiceInputManager(private val context: Context) {
 
     /**
      * Recognize a single VAD speech segment. Routes through the bound
-     * [VoiceService] for Qwen3-ASR (audio crosses the Binder boundary as
+     * [VoiceService] for remote models (audio crosses the Binder boundary as
      * int16 PCM to stay under the 1 MB transaction cap), and stays in
      * process for the lighter Sherpa-ONNX recognizers.
      *
@@ -1285,7 +1255,7 @@ class VoiceInputManager(private val context: Context) {
         markActivity()
         onProcessingStateCallback?.invoke(true)
         try {
-            if (usesOutOfProcessRecognizer()) {
+            if (currentModelType.usesVoiceService) {
                 val binder = voiceServiceBinder ?: return ""
                 // Float32 → int16 little-endian byte[] round-trip halves the
                 // IPC payload (1.92 MB → 960 KB for a 30 s segment, fitting

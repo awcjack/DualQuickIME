@@ -1,4 +1,4 @@
-// Cross-process API to the Qwen3-ASR recognizer. Both model sizes hold large
+// Cross-process API to Qwen3-ASR and TinyASR. The large models hold
 // native weight and inference buffers; running them in the IME process
 // risks LMK killing the keyboard mid-utterance. Hosting it in a separate
 // :voice process insulates the IME from that memory peak.
@@ -12,8 +12,8 @@ package com.awcjack.dualquickime.voice;
 
 interface IVoiceRecognizer {
     /**
-     * Load the Qwen3-ASR recognizer with weights from the given absolute path
-     * and the standard 4-thread, 80-token, greedy-decode tuning. Idempotent for
+     * Load the recognizer for this absolute model directory. maxNewTokens
+     * applies to Sherpa Qwen only. Idempotent for
      * the same directory; a different directory replaces the loaded model.
      * Returns false on failure
      * (missing files, bad config, OOM).

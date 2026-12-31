@@ -368,7 +368,7 @@ class DualQuickInputMethodService : InputMethodService() {
         else CandidatePronunciation.resumeLoading()
         keyboardView?.setMemoryConstrained(memoryConstrained, rebuild = false)
 
-        // Pre-bind the :voice process if the user has Qwen3-ASR selected.
+        // Pre-bind the :voice process for models hosted there.
         // Saves the 500 ms – 2 s bindService cold start off the mic-tap path,
         // while still leaving the 700 MB model load lazy.
         if (!memoryConstrained) maybePreBindVoiceService()
@@ -1135,7 +1135,7 @@ class DualQuickInputMethodService : InputMethodService() {
     private var voiceStartInProgress = false
     private val voiceSessionWorker = VoiceSessionWorker()
 
-    // One-shot per IME-process lifetime. Once we've kicked off a Qwen3-ASR
+    // One-shot per IME-process lifetime. Once we've kicked off a voice
     // service pre-bind we don't repeat it on every onStartInputView. Reset
     // implicitly when the IME service is destroyed and recreated.
     @Volatile
@@ -1149,7 +1149,7 @@ class DualQuickInputMethodService : InputMethodService() {
      *
      * Triggered from [onStartInputView] the first time it runs in a given
      * IME lifecycle. No-op if voice is disabled, the selected model isn't
-     * Qwen3-ASR, or the model files haven't been downloaded yet (no point
+     * hosted by VoiceService, or the model files haven't been downloaded yet (no point
      * spinning up a process that would have nothing to load).
      */
     private fun maybePreBindVoiceService() {
@@ -1157,7 +1157,7 @@ class DualQuickInputMethodService : InputMethodService() {
         if (!ThemeManager.getVoiceInputEnabled(this)) return
 
         val selectedModel = VoiceModelType.fromId(ThemeManager.getVoiceModelType(this))
-        if (!selectedModel.isQwen3Asr) return
+        if (!selectedModel.usesVoiceService) return
         if (!ModelDownloadManager.isModelDownloaded(this, selectedModel)) return
 
         voiceServicePreBindAttempted = true
