@@ -32,6 +32,8 @@ import com.awcjack.dualquickime.ui.VoiceInputView
 import com.awcjack.dualquickime.voice.ModelDownloadManager
 import com.awcjack.dualquickime.voice.VoiceInputManager
 import com.awcjack.dualquickime.voice.VoiceSessionWorker
+import com.awcjack.dualquickime.voice.VoiceTranscript
+import com.awcjack.dualquickime.voice.lastGraphemeStart
 import com.awcjack.dualquickime.voice.VoiceModelType
 import kotlin.concurrent.thread
 import java.util.concurrent.CompletableFuture
@@ -98,6 +100,7 @@ class DualQuickInputMethodService : InputMethodService() {
     // Voice input components
     private var voiceInputManager: VoiceInputManager? = null
     private var voiceInputView: VoiceInputView? = null
+    private var voiceTranscript: VoiceTranscript? = null
     private var rootContainer: FrameLayout? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pronunciationMode = PronunciationMode.NONE
@@ -259,6 +262,7 @@ class DualQuickInputMethodService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
+        if (voiceInputView?.visibility == View.VISIBLE) closeVoiceInput()
         // Create root container to hold keyboard and voice input overlay
         rootContainer = FrameLayout(this)
 
@@ -332,8 +336,17 @@ class DualQuickInputMethodService : InputMethodService() {
                 // Reset: clear the pending text but keep listening
                 clearVoiceTranscript()
             }
+            setOnBackspaceListener {
+                val transcript = voiceTranscript ?: return@setOnBackspaceListener
+                // An edited preview becomes review text. Discard its audio so a
+                // later final result cannot restore the character just removed.
+                if (!transcript.autoCommit && transcript.hasPreview) {
+                    voiceInputManager?.discardPendingAudio()
+                }
+                transcript.backspace { deleteOneGrapheme() }
+                setTranscript(transcript.text, !transcript.hasPreview)
+            }
             setOnFinishListener {
-                // Stop: stop listening, flush buffered audio, show for review
                 finishVoiceInput()
             }
             setOnCommitListener { text ->
@@ -356,7 +369,15 @@ class DualQuickInputMethodService : InputMethodService() {
     // spuriously). Always show our IME — if the user invoked us they want to type.
     override fun onEvaluateInputViewShown(): Boolean = true
 
+    override fun onFinishInputView(finishingInput: Boolean) {
+        // Never let an outstanding download, decode or Stop callback type into
+        // another editor or reopen the microphone after the keyboard disappears.
+        if (!destroyed && voiceInputView?.visibility == View.VISIBLE) closeVoiceInput()
+        super.onFinishInputView(finishingInput)
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        if (!restarting && voiceInputView?.visibility == View.VISIBLE) closeVoiceInput()
         super.onStartInputView(info, restarting)
         // Invalidate caches to pick up any settings changes
         ThemeManager.invalidateCache()
@@ -716,22 +737,7 @@ class DualQuickInputMethodService : InputMethodService() {
         val textBefore = ic.getTextBeforeCursor(32, 0)?.toString() ?: return
         if (textBefore.isEmpty()) return
 
-        // Use BreakIterator to find grapheme cluster boundaries
-        val breakIterator = android.icu.text.BreakIterator.getCharacterInstance()
-        breakIterator.setText(textBefore)
-
-        // Find the last grapheme cluster boundary
-        var end = breakIterator.last()
-        var start = breakIterator.previous()
-
-        if (start == android.icu.text.BreakIterator.DONE) {
-            // Only one grapheme cluster, delete all
-            start = 0
-        }
-
-        // Calculate how many UTF-16 code units to delete
-        val charsToDelete = textBefore.length - start
-
+        val charsToDelete = textBefore.length - lastGraphemeStart(textBefore)
         if (charsToDelete > 0) {
             ic.deleteSurroundingText(charsToDelete, 0)
         }
@@ -1092,6 +1098,7 @@ class DualQuickInputMethodService : InputMethodService() {
     }
 
     private fun startModelDownload(modelType: VoiceModelType) {
+        val isCurrent = voiceSessionWorker.currentSession()
         voiceInputView?.setState(VoiceInputView.State.DOWNLOADING)
         voiceInputView?.setDownloadProgress(0, getString(R.string.voice_download_starting))
 
@@ -1103,12 +1110,14 @@ class DualQuickInputMethodService : InputMethodService() {
                 val message = "$mbDownloaded / $mbTotal MB"
 
                 mainHandler.post {
+                    if (!isCurrent()) return@post
                     voiceInputView?.setDownloadProgress(progress, message)
                 }
             }
 
             override fun onComplete() {
                 mainHandler.post {
+                    if (!isCurrent()) return@post
                     voiceInputView?.setState(VoiceInputView.State.HIDDEN)
                     // After download complete, check permission and start
                     if (hasAudioPermission()) {
@@ -1121,6 +1130,7 @@ class DualQuickInputMethodService : InputMethodService() {
 
             override fun onError(message: String) {
                 mainHandler.post {
+                    if (!isCurrent()) return@post
                     voiceInputView?.setState(VoiceInputView.State.ERROR)
                     voiceInputView?.setErrorMessage(message)
                 }
@@ -1173,6 +1183,10 @@ class DualQuickInputMethodService : InputMethodService() {
         // on the voice overlay is the way out, not a second mic tap.
         if (destroyed || voiceStartInProgress) return
         voiceStartInProgress = true
+        val continuous = ThemeManager.getVoiceAutoCommit(this)
+        val transcript = VoiceTranscript(continuous)
+        voiceTranscript = transcript
+        voiceInputView?.setAutoCommit(continuous)
 
         // Show LOADING immediately so the user knows the keyboard responded.
         // The previous flow left the overlay HIDDEN until init finished, which
@@ -1200,14 +1214,19 @@ class DualQuickInputMethodService : InputMethodService() {
                 val initialized = manager.initialize()
                 if (!isCurrent()) return@start
                 if (initialized) {
-                    manager.setOnResultListener { text, isFinal ->
+                    manager.setOnResultListener { text, isFinal, revision ->
                         mainHandler.post {
-                            if (isCurrent()) voiceInputView?.setTranscript(text, isFinal)
+                            if (!isCurrent() || !manager.isCurrentAudio(revision)) return@post
+                            val wasAuto = transcript.autoCommit
+                            transcript.result(text, isFinal) { currentInputConnection?.commitText(it, 1) == true }
+                            if (wasAuto && !transcript.autoCommit) voiceInputView?.setAutoCommit(false)
+                            voiceInputView?.setTranscript(transcript.text, isFinal)
                         }
                     }
                     manager.setOnErrorListener { error ->
                         mainHandler.post {
                             if (isCurrent()) {
+                                closeVoiceInput()
                                 voiceInputView?.setState(VoiceInputView.State.ERROR)
                                 voiceInputView?.setErrorMessage(error)
                             }
@@ -1219,7 +1238,7 @@ class DualQuickInputMethodService : InputMethodService() {
                         }
                     }
                 }
-                val started = initialized && manager.startRecording(isCurrent)
+                val started = initialized && manager.startRecording(continuous, isCurrent)
                 // Cancel may arrive during a blocking native reload. Cleanup is
                 // serialized before any subsequent session starts.
                 if (!isCurrent()) {
@@ -1253,30 +1272,27 @@ class DualQuickInputMethodService : InputMethodService() {
     private fun closeVoiceInput() {
         val manager = voiceInputManager
         voiceSessionWorker.cancel { manager?.stopRecording() }
+        voiceTranscript = null
         voiceInputView?.setState(VoiceInputView.State.HIDDEN)
         voiceStartInProgress = false
     }
 
-    /**
-     * Stop listening immediately and force-transcribe whatever audio is still
-     * buffered, then show the result in the transcript field for review. This
-     * is the manual escape hatch for noisy environments where automatic
-     * endpoint detection never fires and the speech would otherwise stay
-     * stranded in the VAD buffer. The text is not inserted yet — the user
-     * reviews it and taps Commit (or Reset) from the stopped state.
-     */
+    /** Stop flushes the last phrase through the same result listener, exactly once. */
     private fun finishVoiceInput() {
-        val manager = voiceInputManager ?: run {
-            closeVoiceInput()
-            return
-        }
-        // Show a processing indicator while the trailing audio is decoded — for
-        // Qwen3-ASR this blocking decode can take several seconds.
+        val manager = voiceInputManager ?: return closeVoiceInput()
+        val transcript = voiceTranscript ?: return closeVoiceInput()
         voiceInputView?.setState(VoiceInputView.State.PROCESSING)
-        manager.finishRecording { finalText ->
+        voiceSessionWorker.finish { isCurrent ->
+            manager.stopRecording()
+            // The capture thread posted every final result before stopRecording returned.
             mainHandler.post {
-                voiceInputView?.setState(VoiceInputView.State.STOPPED)
-                voiceInputView?.setTranscript(finalText)
+                if (!isCurrent()) return@post
+                if (transcript.autoCommit) {
+                    closeVoiceInput()
+                } else {
+                    voiceInputView?.setState(VoiceInputView.State.STOPPED)
+                    voiceInputView?.setTranscript(transcript.text)
+                }
             }
         }
     }
@@ -1286,7 +1302,8 @@ class DualQuickInputMethodService : InputMethodService() {
      */
     private fun clearVoiceTranscript() {
         voiceInputView?.clearTranscript()
-        voiceInputManager?.clearAccumulatedText()
+        voiceTranscript?.clear()
+        voiceInputManager?.discardPendingAudio()
     }
 
     /**

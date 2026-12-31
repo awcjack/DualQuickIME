@@ -20,6 +20,17 @@ internal class VoiceSessionWorker {
         }
     }
 
+    // Finishing must keep the current generation alive for trailing segment callbacks.
+    fun finish(task: (isCurrent: () -> Boolean) -> Unit) {
+        val isCurrent = currentSession()
+        executor.execute { if (isCurrent()) task(isCurrent) }
+    }
+
+    fun currentSession(): () -> Boolean {
+        val session = generation.get()
+        return { generation.get() == session }
+    }
+
     fun cancel(cleanup: () -> Unit) {
         generation.incrementAndGet()
         executor.execute(cleanup)

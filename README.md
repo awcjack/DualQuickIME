@@ -75,6 +75,13 @@ Downloads for TinyASR and both 1.7B models are pinned and checked with SHA-256.
 Qwen3-ASR and TinyASR show text after a pause. They run in a separate voice
 process and unload after the configured idle timeout (two minutes by default).
 
+Turn on **Settings → Voice Input → Auto-insert after a pause** to insert each
+finished phrase and keep listening. **Stop** inserts any remaining speech and
+closes voice input. **Cancel** discards unfinished speech and keeps text already
+inserted. The setting is off by default so you can review the transcript before
+tapping **Commit**. Use **⌫** to edit the pending transcript in review mode or
+delete from the text field when there’s no pending text or auto-insert is on.
+
 Whisper Cantonese and U2pp-Conformer Yue are retired. Existing selections fall
 back to SenseVoice. If their files are still present, Settings shows **Delete old
 voice models** to remove complete or unfinished downloads without deleting other

@@ -5,6 +5,11 @@ All notable changes to DualQuickIME will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Added
+- **Auto-insert after a pause** in Voice Input settings inserts each finished phrase and keeps listening. It’s off by default.
+- **Backspace** on the voice screen edits the pending transcript or deletes from the text field when auto-insert is on or the transcript is empty.
+
 ## [1.9.13] - 2026-12-31
 ### Added
 - **TinyASR Cantonese** brings offline Cantonese dictation to the full app with a download of about 42 MB.

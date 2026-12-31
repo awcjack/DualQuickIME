@@ -28,6 +28,8 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -54,13 +56,6 @@ class VoiceInputManager(private val context: Context) {
         private const val SAMPLE_RATE = 16000
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
-
-        // Max time finishRecording() waits for the recording thread to flush
-        // the VAD buffer and decode the trailing segment. Generous because a
-        // Qwen3-ASR decode of a full 30 s un-endpointed segment can run several
-        // seconds; after this we deliver whatever transcript we have rather
-        // than block the caller forever.
-        private const val FINISH_FLUSH_TIMEOUT_MS = 20_000L
 
         // Model directory name (for compatibility with ModelDownloadManager)
         const val MODEL_DIR = ModelDownloadManager.SENSEVOICE_MODEL_DIR
@@ -294,17 +289,12 @@ class VoiceInputManager(private val context: Context) {
     private var audioRecord: AudioRecord? = null
     private var recordingThread: Thread? = null
 
-    // Serializes the AudioRecord / recordingThread lifecycle so a user "Cancel"
-    // (stopRecording) and a manual "Stop" (finishRecording) — or onDestroy's
-    // release() — can't both stop()/release() the same native AudioRecord. The
-    // first caller captures the references and nulls the fields under this lock;
-    // any racing caller then sees null and no-ops.
+    // Protect ownership of the recorder and its capture thread during teardown.
     private val audioLock = Any()
 
-    // Guards the transcript accumulator, which is appended on the recording
-    // thread (handleSegment) while clearAccumulatedText() runs on the main
-    // thread (the "Reset" button, which clears while still recording).
-    private val textLock = Any()
+    // Reset and edits to provisional text invalidate both the current VAD
+    // buffer and any result already being decoded from it.
+    private val audioRevision = AtomicInteger()
 
     // ── Pseudo-streaming (interim) state ──────────────────────────────────
     // In-progress audio for the current (not-yet-endpointed) utterance, kept as
@@ -323,11 +313,6 @@ class VoiceInputManager(private val context: Context) {
     // True while an interim decode is in flight; overlapping triggers are dropped.
     private val interimInFlight = AtomicBoolean(false)
     private var lastInterimMs = 0L
-    // Current provisional transcript for the in-progress utterance (guarded by
-    // [textLock]); shown after the committed text and cleared when the segment
-    // finalizes.
-    private var interimText = ""
-
     // Platform audio effects attached to the capture session to raise SNR
     // before audio reaches the VAD and recognizer. All three are optional and
     // vendor-dependent; held here so they can be released with the AudioRecord.
@@ -392,23 +377,13 @@ class VoiceInputManager(private val context: Context) {
         }
     }
 
-    private var onResultCallback: ((String, Boolean) -> Unit)? = null
+    private var onResultCallback: ((String, Boolean, Int) -> Unit)? = null
     private var onErrorCallback: ((String) -> Unit)? = null
     // Fires (true) when a segment decode starts, (false) when it ends.
     // The IME UI uses this to show a "Transcribing…" state between the user
     // releasing the mic and the result arriving — essential for Qwen3-ASR
     // where a 5–10 s blocking decode otherwise looks like a frozen keyboard.
     private var onProcessingStateCallback: ((Boolean) -> Unit)? = null
-
-    // Track the last recognized text for committing when stopped manually
-    @Volatile
-    private var lastRecognizedText: String = ""
-
-    // Accumulated text from all segments in current session
-    private var accumulatedText = StringBuilder()
-
-    // Track last segment result to detect VAD duplicates
-    private var lastSegmentText: String = ""
 
     /**
      * Check if the model files are downloaded and available for the current model type.
@@ -848,9 +823,9 @@ class VoiceInputManager(private val context: Context) {
 
     /**
      * Set callback for recognition results.
-     * @param callback Called with (text, isFinal) - isFinal is true when segment completed
+     * Each result describes one segment. The UI owns review text and editor insertion.
      */
-    fun setOnResultListener(callback: (String, Boolean) -> Unit) {
+    fun setOnResultListener(callback: (String, Boolean, Int) -> Unit) {
         onResultCallback = callback
     }
 
@@ -876,7 +851,7 @@ class VoiceInputManager(private val context: Context) {
      * Start voice recording and recognition.
      * @return true if started successfully
      */
-    fun startRecording(shouldStart: () -> Boolean = { true }): Boolean = modelLifecycleLock.withLock {
+    fun startRecording(continuous: Boolean = false, shouldStart: () -> Boolean = { true }): Boolean = modelLifecycleLock.withLock {
         if (!shouldStart()) return false
         if (!isInitialized) {
             onErrorCallback?.invoke("Recognizer not initialized")
@@ -925,7 +900,8 @@ class VoiceInputManager(private val context: Context) {
                 SAMPLE_RATE,
                 CHANNEL_CONFIG,
                 AUDIO_FORMAT,
-                minBufferSize * 2
+                // Keep reading in 512-sample chunks, with room for brief decode stalls.
+                if (continuous) maxOf(minBufferSize * 2, SAMPLE_RATE * 2 * 5) else minBufferSize * 2
             )
 
             if (recorder.state != AudioRecord.STATE_INITIALIZED) {
@@ -940,12 +916,7 @@ class VoiceInputManager(private val context: Context) {
             }
 
             isRecording = true
-            synchronized(textLock) {
-                lastRecognizedText = ""
-                accumulatedText.clear()
-                lastSegmentText = ""
-                interimText = ""
-            }
+            audioRevision.incrementAndGet()
             clearInterimAudio()
             lastInterimMs = 0L
 
@@ -960,7 +931,7 @@ class VoiceInputManager(private val context: Context) {
 
             val captureThread = thread(name = "VoiceInputThread", start = false) {
                 try {
-                    processAudioWithVad()
+                    processAudioWithVad(continuous, shouldStart)
                 } finally {
                     markActivity()
                     captureWorkers.decrementAndGet()
@@ -984,19 +955,10 @@ class VoiceInputManager(private val context: Context) {
         }
     }
 
-    /**
-     * Stop voice recording.
-     */
+    /** Called on VoiceSessionWorker. Stop drains queued results, Cancel discards them. */
     fun stopRecording() {
         isRecording = false
-        // Drop any in-progress interim audio; setting isRecording=false above
-        // also prevents in-flight interim workers from publishing stale text.
         clearInterimAudio()
-
-        // Capture and null the lifecycle fields under audioLock so a racing
-        // finishRecording()/release() can't stop()/release() the same native
-        // AudioRecord. Whoever wins the lock owns the teardown; the loser sees
-        // null and no-ops.
         val ar: AudioRecord?
         val rt: Thread?
         synchronized(audioLock) {
@@ -1005,84 +967,17 @@ class VoiceInputManager(private val context: Context) {
             rt = recordingThread
             recordingThread = null
         }
-
         try {
-            // stop() unblocks the capture thread's in-flight read(); join BEFORE
-            // release() so the reader has exited its read loop and can't
-            // dereference a freed native AudioRecord (read-after-release).
             ar?.stop()
-            rt?.join(1000)
-            ar?.release()
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) {
-                Log.e(TAG, "Error stopping audio record: ${e.message}")
-            }
+            if (BuildConfig.DEBUG) Log.w(TAG, "Error stopping audio recorder", e)
         }
-
+        // The worker serializes restarts. Never let an old decode publish to
+        // a replacement listener, or reset its VAD while it is still flushing.
+        rt?.join()
+        ar?.release()
         releaseAudioEffects()
-
-        // Restart the configured grace window after a session ends.
         markActivity()
-
-        if (BuildConfig.DEBUG) {
-            Log.i(TAG, "Recording stopped")
-        }
-    }
-
-    /**
-     * Manual "stop and send" for noisy environments. Silero VAD only emits a
-     * segment once it sees a silence endpoint; in a noisy room that endpoint
-     * may never arrive, so the captured speech sits in the VAD buffer and is
-     * never transcribed. This stops capture and forces that buffered audio
-     * through the model.
-     *
-     * Flips [isRecording] off (unblocking the capture loop), stops the mic,
-     * then waits — up to [FINISH_FLUSH_TIMEOUT_MS] — for the recording thread
-     * to run its VAD flush and decode the trailing segment(s) before reading
-     * the final transcript, so we never commit truncated text. (By contrast
-     * [stopRecording]'s 1 s join can return mid-decode.) The full accumulated
-     * transcript is delivered to [onComplete] on a background thread. Safe to
-     * call when not recording — returns the last known text immediately.
-     */
-    fun finishRecording(onComplete: (String) -> Unit) {
-        if (!isRecording) {
-            onComplete(lastRecognizedText)
-            return
-        }
-        isRecording = false
-        thread(name = "VoiceFinishThread") {
-            // Capture+null the lifecycle fields under audioLock so a racing
-            // stopRecording()/release() can't also stop/release this AudioRecord.
-            val ar: AudioRecord?
-            val rt: Thread?
-            synchronized(audioLock) {
-                ar = audioRecord
-                audioRecord = null
-                rt = recordingThread
-                recordingThread = null
-            }
-            try {
-                // Stop the mic so the capture loop's blocking read() returns and
-                // the thread proceeds into its VAD-flush path.
-                try {
-                    ar?.stop()
-                } catch (e: Exception) {
-                    if (BuildConfig.DEBUG) Log.e(TAG, "Error stopping audio record: ${e.message}")
-                }
-                // Wait for the full flush + trailing-segment decode to finish
-                // before releasing, so we never commit truncated text.
-                rt?.join(FINISH_FLUSH_TIMEOUT_MS)
-                try {
-                    ar?.release()
-                } catch (e: Exception) {
-                    if (BuildConfig.DEBUG) Log.e(TAG, "Error releasing audio record: ${e.message}")
-                }
-                releaseAudioEffects()
-                markActivity()
-            } finally {
-                onComplete(lastRecognizedText)
-            }
-        }
     }
 
     /**
@@ -1343,7 +1238,7 @@ class VoiceInputManager(private val context: Context) {
      * the request if a previous interim decode is still running. Never throws
      * into the caller — interim is best-effort and must not disturb the final path.
      */
-    private fun maybeRunInterim(nowMs: Long) {
+    private fun maybeRunInterim(nowMs: Long, revision: Int) {
         if (!supportsInterim() || !isRecording) return
         if (nowMs - lastInterimMs < INTERIM_INTERVAL_MS) return
 
@@ -1369,19 +1264,11 @@ class VoiceInputManager(private val context: Context) {
                 text = processRecognizedText(text)
                 if (text.isEmpty()) return@thread
 
-                synchronized(textLock) {
-                    // Publish UNDER textLock so this interim can't be delivered
-                    // after a final commit for the same segment (handleSegment
-                    // also commits + posts under textLock, so the two are
-                    // mutually exclusive and the final always lands last).
-                    // Discard if the segment finalized (generation bumped) or
-                    // recording stopped while we were decoding.
+                synchronized(interimLock) {
+                    // Serialize preview delivery with segment pop so a stale
+                    // preview cannot arrive after its final transcript.
                     if (gen == interimGeneration && isRecording) {
-                        interimText = text
-                        lastRecognizedText = buildDisplayLocked()
-                        // Callback only does a non-blocking mainHandler.post and
-                        // the main thread never takes textLock, so this can't deadlock.
-                        onResultCallback?.invoke(lastRecognizedText, false)
+                        onResultCallback?.invoke(text, false, revision)
                     }
                 }
             } catch (e: Exception) {
@@ -1389,16 +1276,6 @@ class VoiceInputManager(private val context: Context) {
             } finally {
                 interimInFlight.set(false)
             }
-        }
-    }
-
-    /** Build the displayed transcript (committed text + interim preview). Call under [textLock]. */
-    private fun buildDisplayLocked(): String {
-        val committed = accumulatedText.toString()
-        return when {
-            interimText.isEmpty() -> committed
-            committed.isEmpty() -> interimText
-            else -> "$committed $interimText"
         }
     }
 
@@ -1456,132 +1333,83 @@ class VoiceInputManager(private val context: Context) {
         return text
     }
 
-    /**
-     * Get the last recognized text (for committing when manually stopped).
-     */
-    fun getLastRecognizedText(): String = lastRecognizedText
-
-    /**
-     * Clear the accumulated text buffer (for reset functionality). Also clears
-     * the last-segment marker so a phrase repeated after a Reset isn't dropped
-     * by the duplicate guard.
-     */
-    fun clearAccumulatedText() {
-        synchronized(textLock) {
-            accumulatedText.clear()
-            lastSegmentText = ""
-            lastRecognizedText = ""
-            interimText = ""
-        }
+    fun discardPendingAudio() {
+        audioRevision.incrementAndGet()
         clearInterimAudio()
     }
 
-    /**
-     * Process audio using VAD for endpoint detection and the selected model for transcription.
-     */
-    private fun processAudioWithVad() {
-        val vadInstance = vad ?: return
+    fun isCurrentAudio(revision: Int): Boolean = audioRevision.get() == revision
 
-        val bufferSize = 512  // Process in small chunks for responsive VAD
-        val buffer = ShortArray(bufferSize)
-
+    private fun processAudioWithVad(continuous: Boolean, isCurrent: () -> Boolean) {
+        val detector = vad ?: return
+        val buffer = ShortArray(512)
         val interim = supportsInterim()
+        var revision = audioRevision.get()
+        var lastStart = -1
+
+        // Keep reading the microphone while slow, segment-only models decode.
+        // A single decoder preserves speech order. Bound the outstanding audio
+        // so sustained dictation cannot build up an unlimited queue.
+        val decoder = if (continuous && !interim) Executors.newSingleThreadExecutor() else null
+        val outstanding = ArrayDeque<Future<*>>()
+
+        fun drainSegments() {
+            while (!detector.empty() && isCurrent()) {
+                val segment = detector.front()
+                detector.pop()
+                // The same words spoken twice are valid. Deduplicate audio, not text.
+                if (segment.samples.isEmpty() || segment.start == lastStart) continue
+                lastStart = segment.start
+                if (interim) clearInterimAudio()
+                val captured = revision
+                val decode = Runnable {
+                    if (!isCurrent() || !isCurrentAudio(captured)) return@Runnable
+                    val raw = recognizeSegment(segment.samples)
+                    val text = if (raw.isEmpty()) "" else processRecognizedText(raw)
+                    if (isCurrent() && isCurrentAudio(captured)) {
+                        onResultCallback?.invoke(text, true, captured)
+                    }
+                }
+                if (decoder == null) {
+                    decode.run()
+                } else {
+                    if (outstanding.size == 4) outstanding.removeFirst().get()
+                    outstanding.addLast(decoder.submit(decode))
+                }
+            }
+        }
 
         try {
-            while (isRecording) {
-                val ret = audioRecord?.read(buffer, 0, buffer.size) ?: -1
-
-                if (ret > 0) {
-                    val samples = FloatArray(ret) { buffer[it] / 32768.0f }
-                    vadInstance.acceptWaveform(samples)
-
-                    // Mirror the audio into the in-progress interim buffer for
-                    // pseudo-streaming previews (fast in-process models only).
-                    if (interim) {
-                        var peak = 0f
-                        for (s in samples) {
-                            val a = abs(s)
-                            if (a > peak) peak = a
-                        }
-                        appendInterimChunk(samples, peak >= INTERIM_VOICE_THRESHOLD)
-                    }
-
-                    while (!vadInstance.empty()) {
-                        val segment = vadInstance.front()
-                        vadInstance.pop()
-
-                        // A completed segment (silence endpoint OR the 30 s
-                        // maxSpeechDuration force-split) commits as final and the
-                        // loop keeps running — a force-split must NOT end the
-                        // session. The in-progress preview buffer is consumed.
-                        if (interim) clearInterimAudio()
-
-                        val segmentSamples = segment.samples
-                        if (BuildConfig.DEBUG) {
-                            Log.d(TAG, "VAD segment: ${segmentSamples.size} samples (${segmentSamples.size / SAMPLE_RATE.toFloat()}s)")
-                        }
-                        if (segmentSamples.isNotEmpty()) {
-                            handleSegment(segmentSamples)
-                        }
-                    }
-
-                    // Periodically publish a provisional transcript for whatever
-                    // speech is still in progress.
-                    if (interim) maybeRunInterim(System.currentTimeMillis())
+            while (isRecording && isCurrent()) {
+                val count = audioRecord?.read(buffer, 0, buffer.size) ?: break
+                if (count <= 0) {
+                    if (count < 0 && isRecording && isCurrent()) error("AudioRecord read failed ($count)")
+                    continue
                 }
-            }
-
-            // Flush remaining audio in VAD buffer on stop
-            vadInstance.flush()
-            while (!vadInstance.empty()) {
-                val segment = vadInstance.front()
-                vadInstance.pop()
-                if (interim) clearInterimAudio()
-                if (segment.samples.isNotEmpty()) {
-                    handleSegment(segment.samples)
+                if (!isCurrentAudio(revision)) {
+                    revision = audioRevision.get()
+                    detector.reset()
+                    lastStart = -1
                 }
+                val samples = FloatArray(count) { buffer[it] / 32768.0f }
+                detector.acceptWaveform(samples)
+                if (interim) {
+                    appendInterimChunk(samples, samples.any { abs(it) >= INTERIM_VOICE_THRESHOLD })
+                }
+                drainSegments()
+                if (interim) maybeRunInterim(System.currentTimeMillis(), revision)
             }
-
+            if (isCurrent() && isCurrentAudio(revision)) {
+                detector.flush()
+                drainSegments()
+            }
+            outstanding.forEach { it.get() }
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) {
-                Log.e(TAG, "Error processing audio: ${e.message}", e)
-            }
-            onErrorCallback?.invoke("Error processing audio: ${e.message}")
+            if (BuildConfig.DEBUG) Log.e(TAG, "Error processing audio", e)
+            if (isCurrent()) onErrorCallback?.invoke("Error processing audio: ${e.message}")
+        } finally {
+            decoder?.shutdown()
+            decoder?.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)
         }
-    }
-
-    /**
-     * Transcribe one VAD speech segment and append the result to accumulatedText.
-     */
-    private fun handleSegment(segmentSamples: FloatArray) {
-        var text = recognizeSegment(segmentSamples)
-        if (text.isEmpty()) return
-
-        text = processRecognizedText(text)
-        if (text.isEmpty()) return
-
-        val snapshot: String
-        synchronized(textLock) {
-            // Skip VAD duplicate segments
-            if (text == lastSegmentText) {
-                if (BuildConfig.DEBUG) Log.w(TAG, "Skipping duplicate segment")
-                return
-            }
-            lastSegmentText = text
-
-            if (accumulatedText.isNotEmpty()) accumulatedText.append(" ")
-            accumulatedText.append(text)
-
-            // This segment is now committed, so drop any interim preview that
-            // was previewing it. (The interim audio buffer is cleared by the
-            // caller on segment pop; this clears the displayed preview text.)
-            interimText = ""
-
-            lastRecognizedText = accumulatedText.toString()
-            snapshot = lastRecognizedText
-        }
-        // Invoke the result callback outside the lock so a slow UI consumer
-        // can't stall the recording thread.
-        onResultCallback?.invoke(snapshot, true)
     }
 }

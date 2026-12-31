@@ -28,6 +28,8 @@ class VoiceInputView @JvmOverloads constructor(
         visibility = View.GONE
     }
 
+    fun setAutoCommit(enabled: Boolean) {}
+    fun setOnBackspaceListener(callback: () -> Unit) {}
     fun setOnCancelListener(callback: () -> Unit) {}
     fun setOnResetListener(callback: () -> Unit) {}
     fun setOnFinishListener(callback: () -> Unit) {}

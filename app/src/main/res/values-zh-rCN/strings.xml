@@ -84,6 +84,10 @@
     <string name="settings_voice_input">语音输入</string>
     <string name="settings_voice_enable">启用语音输入</string>
     <string name="settings_voice_enable_desc">使用离线语音识别（粤语/中文/英文）</string>
+    <string name="settings_voice_auto_commit">停顿后自动输入</string>
+    <string name="settings_voice_auto_commit_desc">每次停顿后自动输入识别结果，并继续聆听，直到点按“停止”或“取消”。</string>
+    <string name="voice_listening_auto">正在聆听 · 已开启自动输入</string>
+    <string name="voice_backspace">退格</string>
     <string name="settings_voice_noise_suppression">噪音抑制</string>
     <string name="settings_voice_noise_suppression_desc">过滤背景杂音，在嘈杂环境中识别更清晰</string>
     <string name="settings_voice_model_unload_timeout">Qwen 或 TinyASR 模型闲置卸载时间</string>
@@ -116,6 +120,8 @@
     <string name="voice_processing">处理中...</string>
     <string name="voice_stopped">已停止</string>
     <string name="voice_cancel">取消</string>
+    <string name="voice_reset">重置</string>
+    <string name="voice_commit">输入</string>
     <string name="voice_stop_send">停止</string>
     <string name="voice_loading_model">正在加载语音模型...</string>
     <string name="voice_downloading_model">正在下载语音模型...</string>

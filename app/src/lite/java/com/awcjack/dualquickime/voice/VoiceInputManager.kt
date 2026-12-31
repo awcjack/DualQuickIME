@@ -16,14 +16,13 @@ class VoiceInputManager(private val context: Context) {
     fun setModelType(modelType: VoiceModelType) {}
     fun prepareForModel(modelType: VoiceModelType) {}
     fun initialize(): Boolean = false
-    fun setOnResultListener(callback: (String, Boolean) -> Unit) {}
+    fun setOnResultListener(callback: (String, Boolean, Int) -> Unit) {}
     fun setOnErrorListener(callback: (String) -> Unit) {}
     fun setOnProcessingStateListener(callback: (Boolean) -> Unit) {}
-    fun startRecording(shouldStart: () -> Boolean = { true }): Boolean = false
+    fun startRecording(continuous: Boolean = false, shouldStart: () -> Boolean = { true }): Boolean = false
     fun stopRecording() {}
-    fun finishRecording(onComplete: (String) -> Unit) { onComplete("") }
     fun isRecording(): Boolean = false
     fun release() {}
-    fun getLastRecognizedText(): String = ""
-    fun clearAccumulatedText() {}
+    fun discardPendingAudio() {}
+    fun isCurrentAudio(revision: Int): Boolean = false
 }

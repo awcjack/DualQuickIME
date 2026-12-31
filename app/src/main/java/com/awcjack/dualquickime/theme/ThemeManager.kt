@@ -17,6 +17,7 @@ object ThemeManager {
     private const val KEY_CANDIDATES_PER_PAGE = "candidates_per_page"
     private const val KEY_USE_EXTENDED_CHARSET = "use_extended_charset"
     private const val KEY_VOICE_INPUT_ENABLED = "voice_input_enabled"
+    private const val KEY_VOICE_AUTO_COMMIT = "voice_auto_commit"
     private const val KEY_VOICE_MODEL_TYPE = "voice_model_type"
     private const val KEY_VOICE_NOISE_SUPPRESSION = "voice_noise_suppression"
     private const val KEY_VOICE_DOWNLOAD_WIFI_ONLY = "voice_download_wifi_only"
@@ -125,6 +126,14 @@ object ThemeManager {
     fun setVoiceInputEnabled(context: Context, enabled: Boolean) {
         cachedVoiceInputEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_VOICE_INPUT_ENABLED, enabled).apply()
+    }
+
+    // Read once per recording so changing the setting never commits a pending review.
+    fun getVoiceAutoCommit(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_VOICE_AUTO_COMMIT, false)
+
+    fun setVoiceAutoCommit(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_VOICE_AUTO_COMMIT, enabled).apply()
     }
 
     // Voice model type settings (default: "sensevoice")

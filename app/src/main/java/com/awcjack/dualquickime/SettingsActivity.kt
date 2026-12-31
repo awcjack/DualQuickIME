@@ -250,6 +250,13 @@ class SettingsActivity : AppCompatActivity() {
             ThemeManager.setVoiceInputEnabled(this, isChecked)
         }
 
+        findViewById<SwitchCompat>(R.id.switchVoiceAutoCommit).apply {
+            isChecked = ThemeManager.getVoiceAutoCommit(this@SettingsActivity)
+            setOnCheckedChangeListener { _, enabled ->
+                ThemeManager.setVoiceAutoCommit(this@SettingsActivity, enabled)
+            }
+        }
+
         // Noise suppression toggle
         switchVoiceNoiseSuppression.isChecked = ThemeManager.getVoiceNoiseSuppressionEnabled(this)
         switchVoiceNoiseSuppression.setOnCheckedChangeListener { _, isChecked ->

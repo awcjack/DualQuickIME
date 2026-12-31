@@ -84,6 +84,10 @@
     <string name="settings_voice_input">Voice Input</string>
     <string name="settings_voice_enable">Enable voice input</string>
     <string name="settings_voice_enable_desc">Speak to type using offline recognition (Cantonese/Chinese/English)</string>
+    <string name="settings_voice_auto_commit">Auto-insert after a pause</string>
+    <string name="settings_voice_auto_commit_desc">Insert each finished phrase and keep listening until you tap Stop or Cancel.</string>
+    <string name="voice_listening_auto">Listening · Auto-insert on</string>
+    <string name="voice_backspace">Backspace</string>
     <string name="settings_voice_noise_suppression">Noise suppression</string>
     <string name="settings_voice_noise_suppression_desc">Filter background noise for clearer recognition in noisy places</string>
     <string name="settings_voice_download_wifi_only">Download on Wi-Fi only</string>

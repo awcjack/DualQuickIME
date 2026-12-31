@@ -84,6 +84,10 @@
     <string name="settings_voice_input">語音輸入</string>
     <string name="settings_voice_enable">啟用語音輸入</string>
     <string name="settings_voice_enable_desc">使用離線語音辨識（粵語/中文/英文）</string>
+    <string name="settings_voice_auto_commit">停頓後自動輸入</string>
+    <string name="settings_voice_auto_commit_desc">每講完一句就自動輸入，繼續聽你講，直到你㩒「停止」或「取消」。</string>
+    <string name="voice_listening_auto">聽緊 · 自動輸入已開啟</string>
+    <string name="voice_backspace">退格</string>
     <string name="settings_voice_noise_suppression">噪音抑制</string>
     <string name="settings_voice_noise_suppression_desc">過濾背景雜音，喺嘈雜環境下辨識得更清楚</string>
     <string name="settings_voice_model_unload_timeout">Qwen 或 TinyASR 模型閒置卸載時間</string>
@@ -116,6 +120,8 @@
     <string name="voice_processing">處理緊...</string>
     <string name="voice_stopped">已停止</string>
     <string name="voice_cancel">取消</string>
+    <string name="voice_reset">重設</string>
+    <string name="voice_commit">輸入</string>
     <string name="voice_stop_send">停止</string>
     <string name="voice_loading_model">載入緊語音模型...</string>
     <string name="voice_downloading_model">下載緊語音模型...</string>
