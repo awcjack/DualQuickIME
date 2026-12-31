@@ -20,8 +20,8 @@ android {
         applicationId = "com.awcjack.dualquickime"
         minSdk = 24
         targetSdk = 34
-        versionCode = 38
-        versionName = "1.9.13"
+        versionCode = 39
+        versionName = "1.9.14"
     }
 
     // Release signing configuration (only if keystore.properties exists)
