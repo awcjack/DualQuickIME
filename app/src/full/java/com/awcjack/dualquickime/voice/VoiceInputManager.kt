@@ -115,27 +115,63 @@ class VoiceInputManager(private val context: Context) {
         // pure pre-speech silence.
         private const val INTERIM_VOICE_THRESHOLD = 0.02f
 
+        // Match these only against a complete, finalized speech segment. Chinese
+        // has no word boundaries, and even a whole English word can be ambiguous.
+        private val STANDALONE_COMMANDS = mapOf(
+            // Bare 點/点 are never commands. Even 句點 can span words in 呢句點讀.
+            "句點" to "。",
+            "句点" to "。",
+            "問號" to "？",
+            "问号" to "？",
+            "分號" to "；",
+            "分号" to "；",
+            "引號" to "「",
+            "引号" to "「",
+            "連接號" to "—",
+            "连接号" to "—",
+
+            // Formatting words can occur in 新行業, 更換行李, 清空格式 or "a new line of products".
+            "空格" to " ",
+            "换行" to "\n",
+            "換行" to "\n",
+            "新行" to "\n",
+            "new line" to "\n",
+            "newline" to "\n",
+
+            // These English words also have ordinary meanings, even at word boundaries.
+            "period" to ".",
+            "dot" to "。",
+            "colon" to ":",
+            "dash" to "-",
+            "quote" to "\"",
+            "slash" to "/",
+            "hash" to "#",
+            "hashtag" to "#",
+            "percent" to "%",
+            "plus" to "+",
+            "equals" to "=",
+            "minus" to "-",
+            "underscore" to "_"
+        )
+
         // Punctuation conversion map (spoken words to symbols)
         // Supports Cantonese, Mandarin and English
         private val PUNCTUATION_MAP = mapOf(
             // Chinese punctuation - Mandarin (Simplified)
             "逗号" to "，",
+            "逗点" to "，",
             "句号" to "。",
-            "问号" to "？",
             "感叹号" to "！",
             "叹号" to "！",
             "惊叹号" to "！",
             "冒号" to "：",
-            "分号" to "；",
             "顿号" to "、",
             "省略号" to "……",
             "破折号" to "——",
-            "连接号" to "—",
             "左括号" to "（",
             "右括号" to "）",
             "括号" to "（",
             "圆括号" to "（",
-            "引号" to "「",
             "左引号" to "「",
             "右引号" to "」",
             "双引号" to "「",
@@ -153,8 +189,8 @@ class VoiceInputManager(private val context: Context) {
 
             // Chinese punctuation - Cantonese/Traditional
             "逗號" to "，",
+            "逗點" to "，",
             "句號" to "。",
-            "問號" to "？",
             "感嘆號" to "！",
             "感歎號" to "！",
             "嘆號" to "！",
@@ -162,16 +198,13 @@ class VoiceInputManager(private val context: Context) {
             "驚嘆號" to "！",
             "驚歎號" to "！",
             "冒號" to "：",
-            "分號" to "；",
             "頓號" to "、",
             "省略號" to "……",
             "破折號" to "——",
-            "連接號" to "—",
             "左括號" to "（",
             "右括號" to "）",
             "括號" to "（",
             "圓括號" to "（",
-            "引號" to "「",
             "左引號" to "「",
             "右引號" to "」",
             "雙引號" to "「",
@@ -189,15 +222,12 @@ class VoiceInputManager(private val context: Context) {
 
             // English punctuation
             "comma" to ",",
-            "period" to ".",
             "full stop" to ".",
             "question mark" to "?",
             "exclamation mark" to "!",
             "exclamation point" to "!",
-            "colon" to ":",
             "semicolon" to ";",
             "ellipsis" to "...",
-            "dash" to "-",
             "hyphen" to "-",
             "left parenthesis" to "(",
             "right parenthesis" to ")",
@@ -210,48 +240,20 @@ class VoiceInputManager(private val context: Context) {
             "left brace" to "{",
             "right brace" to "}",
             "quotation mark" to "\"",
-            "quote" to "\"",
             "double quote" to "\"",
             "single quote" to "'",
             "apostrophe" to "'",
-            "slash" to "/",
             "backslash" to "\\",
             "at sign" to "@",
-            "hash" to "#",
-            "hashtag" to "#",
-            "percent" to "%",
             "ampersand" to "&",
             "asterisk" to "*",
-            "plus" to "+",
-            "equals" to "=",
-            "minus" to "-",
-            "underscore" to "_",
-            "tilde" to "~",
-
-            // Common variations / shortcuts
-            "dot" to "。",
-            // Bare 點/点 are ordinary words in phrases such as 點解 and 幾點鐘.
-            "句點" to "。",
-            "句点" to "。",
-            "逗點" to "，",
-            "逗点" to "，",
-
-            // Special commands (formatting)
-            "空格" to " ",
-            "换行" to "\n",
-            "換行" to "\n",
-            "新行" to "\n",
-            "new line" to "\n",
-            "newline" to "\n"
+            "tilde" to "~"
         )
 
         /**
          * Spoken-punctuation rules derived from [PUNCTUATION_MAP], sorted longest
-         * spoken form first so multi-word forms ("double quote") are applied
-         * before their suffixes ("quote"). ASCII/Latin forms match only on word
-         * boundaries so they never corrupt ordinary words (e.g. "comma" must not
-         * fire inside "command", "dash" not inside "dashboard"); CJK forms match
-         * as plain substrings since spoken Chinese has no word separators.
+         * spoken form first so 右括號 takes precedence over 括號. Match English
+         * commands at word boundaries and Chinese commands as literal substrings.
          */
         private val PUNCTUATION_RULES: List<PunctuationRule> by lazy {
             PUNCTUATION_MAP.entries
@@ -1058,11 +1060,15 @@ class VoiceInputManager(private val context: Context) {
     }
 
     /**
-     * Convert spoken punctuation words to actual punctuation marks. Rules are
-     * applied longest-spoken-form first (so "double quote" wins over "quote"),
-     * Latin forms on word boundaries only, CJK forms as plain substrings.
+     * Only a pause or Stop confirms that an ambiguous command was spoken alone.
+     * A preview of 新行 can still develop into 新行業.
      */
-    internal fun convertPunctuation(text: String): String {
+    internal fun convertPunctuation(text: String, isFinal: Boolean = true): String {
+        if (isFinal) {
+            // A recognizer may append punctuation to a command spoken on its own.
+            val command = text.trimStart().trimEnd { it.isWhitespace() || it in "。.!?！？,，" }
+            STANDALONE_COMMANDS[command.lowercase()]?.let { return it }
+        }
         var result = text
         for (rule in PUNCTUATION_RULES) {
             result = if (rule.matcher != null) {
@@ -1092,7 +1098,7 @@ class VoiceInputManager(private val context: Context) {
      * English portions are lowercased since voice models tend to output uppercase English.
      * OpenCC conversion is applied only to CJK characters to avoid affecting English text.
      */
-    private fun processRecognizedText(text: String): String {
+    private fun processRecognizedText(text: String, isFinal: Boolean = true): String {
         // Strip Whisper special tokens (e.g., <|transcribe|>, <|notimestamps|>, <|en|>, etc.)
         var cleaned = stripWhisperTokens(text)
 
@@ -1118,7 +1124,7 @@ class VoiceInputManager(private val context: Context) {
         val processed = ChineseConverter.toTraditional(lowered)
 
         // Then convert spoken punctuation to symbols
-        return convertPunctuation(processed)
+        return convertPunctuation(processed, isFinal)
     }
 
     /**
@@ -1260,7 +1266,7 @@ class VoiceInputManager(private val context: Context) {
             try {
                 var text = decodeInProcess(snapshot)
                 if (text.isEmpty()) return@thread
-                text = processRecognizedText(text)
+                text = processRecognizedText(text, isFinal = false)
                 if (text.isEmpty()) return@thread
 
                 synchronized(interimLock) {

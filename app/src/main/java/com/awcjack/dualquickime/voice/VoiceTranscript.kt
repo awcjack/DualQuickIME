@@ -20,7 +20,8 @@ internal class VoiceTranscript(autoCommit: Boolean) {
             return
         }
         preview = ""
-        if (segment.isBlank()) return
+        // Raw speech is trimmed before conversion. A space or newline here is a command.
+        if (segment.isEmpty()) return
         if (autoCommit) {
             // Keep English words separate without adding spaces between Cantonese phrases.
             val last = previousEnd
@@ -57,7 +58,8 @@ internal class VoiceTranscript(autoCommit: Boolean) {
     private fun join(left: String, right: String): String = when {
         left.isEmpty() -> right
         right.isEmpty() -> left
-        left.last().isWhitespace() -> left + right
+        left.last().isWhitespace() || right.first().isWhitespace() -> left + right
+        right.first() in "。，？！；：.,?!;:" || left.last() in "。，？！；：" -> left + right
         else -> "$left $right"
     }
 }

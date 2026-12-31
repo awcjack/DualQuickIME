@@ -82,6 +82,11 @@ inserted. The setting is off by default so you can review the transcript before
 tapping **Commit**. Use **⌫** to edit the pending transcript in review mode or
 delete from the text field when there’s no pending text or auto-insert is on.
 
+Say **句號** or **逗號** within a phrase for punctuation. For commands that can
+also be ordinary words, pause before and after the command. For example, **句點**,
+**問號**, **換行**, **新行**, **空格**, “period” and “quote” work on their own.
+The keyboard keeps phrases like 呢句點讀, 新行業 and “trial period” intact.
+
 Whisper Cantonese and U2pp-Conformer Yue are retired. Existing selections fall
 back to SenseVoice. If their files are still present, Settings shows **Delete old
 voice models** to remove complete or unfinished downloads without deleting other

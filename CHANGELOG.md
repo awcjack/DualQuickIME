@@ -7,7 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.9.15] - 2026-12-31
 ### Fixed
-- Voice input preserves 點 and 点 in phrases such as 點解, 你點睇 and 幾點鐘. Say 句號 or 句點 to insert a full stop (。).
+- Voice input preserves 點 and 点 in phrases such as 點解, 你點睇 and 幾點鐘.
+- Ambiguous commands such as 句點, 問號, 新行 and “period” now convert only when spoken separately. This keeps 呢句點讀, 我想問號碼, 新行業 and “trial period” intact. Explicit commands such as 句號 and 逗號 still work within a phrase.
 
 ## [1.9.14] - 2026-12-31
 ### Added

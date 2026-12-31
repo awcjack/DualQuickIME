@@ -53,7 +53,7 @@ class ContinuousDictationTest {
         transcript.result("你好", true, commits::add)
         assertEquals("", transcript.text)
         transcript.result("你好", true, commits::add)
-        transcript.result(" ", true, commits::add)
+        transcript.result("", true, commits::add)
         transcript.result("今天天氣好", true, commits::add)
         assertEquals(listOf("你好", "你好", "今天天氣好"), commits)
         assertTrue(transcript.autoCommit)
