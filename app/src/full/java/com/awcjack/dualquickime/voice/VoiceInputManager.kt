@@ -230,8 +230,7 @@ class VoiceInputManager(private val context: Context) {
 
             // Common variations / shortcuts
             "dot" to "。",
-            "點" to "。",
-            "点" to "。",
+            // Bare 點/点 are ordinary words in phrases such as 點解 and 幾點鐘.
             "句點" to "。",
             "句点" to "。",
             "逗點" to "，",
@@ -1063,7 +1062,7 @@ class VoiceInputManager(private val context: Context) {
      * applied longest-spoken-form first (so "double quote" wins over "quote"),
      * Latin forms on word boundaries only, CJK forms as plain substrings.
      */
-    private fun convertPunctuation(text: String): String {
+    internal fun convertPunctuation(text: String): String {
         var result = text
         for (rule in PUNCTUATION_RULES) {
             result = if (rule.matcher != null) {
