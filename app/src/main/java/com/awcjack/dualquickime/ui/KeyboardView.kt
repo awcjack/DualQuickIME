@@ -1728,8 +1728,8 @@ class KeyboardView @JvmOverloads constructor(
             '0' to "∅ⁿ⁰"
         )
 
-        private const val BACKSPACE_INITIAL_DELAY = 400L  // ms before first repeat
-        private const val BACKSPACE_REPEAT_INTERVAL = 50L  // ms between subsequent repeats
+        internal const val BACKSPACE_INITIAL_DELAY = 400L  // ms before first repeat
+        internal const val BACKSPACE_REPEAT_INTERVAL = 50L  // ms between subsequent repeats
         private const val LONG_PRESS_DELAY = 300L  // ms before long-press triggers
 
         // Half-width to full-width punctuation mapping

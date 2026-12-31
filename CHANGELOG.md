@@ -5,6 +5,11 @@ All notable changes to DualQuickIME will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.17] - 2026-12-31
+### Fixed
+- Hold **Backspace (⌫)** on the voice input screen to keep deleting while listening or reviewing. Deletion repeats after 400 ms and then every 50 ms, matching the regular keyboard.
+- When a hold clears the pending transcript, deletion stops. Lift your finger and press again to delete from the text field.
+
 ## [1.9.16] - 2026-12-31
 ### Fixed
 - Voice input keeps up to 200 ms of audio from before the detected start of speech to avoid clipping the first syllable, such as 點 in 點解.

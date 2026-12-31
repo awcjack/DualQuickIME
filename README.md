@@ -81,6 +81,8 @@ closes voice input. **Cancel** discards unfinished speech and keeps text already
 inserted. The setting is off by default so you can review the transcript before
 tapping **Commit**. Use **⌫** to edit the pending transcript in review mode or
 delete from the text field when there’s no pending text or auto-insert is on.
+Hold **⌫** to keep deleting. When the pending transcript is empty, lift your
+finger and press again to delete from the text field.
 
 Say **句號** or **逗號** within a phrase for punctuation. For commands that can
 also be ordinary words, pause before and after the command. For example, **句點**,

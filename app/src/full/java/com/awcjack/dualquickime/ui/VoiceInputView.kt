@@ -4,8 +4,11 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.util.AttributeSet
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
@@ -61,6 +64,15 @@ class VoiceInputView @JvmOverloads constructor(
     private var onResetCallback: (() -> Unit)? = null
     private var onFinishCallback: (() -> Unit)? = null
     private var onCommitCallback: ((String) -> Unit)? = null
+
+    private val backspaceHandler = Handler(Looper.getMainLooper())
+    private val repeatBackspace = object : Runnable {
+        override fun run() {
+            if (backspaceButton?.isPressed != true) return
+            backspaceHandler.postDelayed(this, KeyboardView.BACKSPACE_REPEAT_INTERVAL)
+            onBackspaceCallback?.invoke()
+        }
+    }
 
     init {
         loadTheme()
@@ -175,6 +187,25 @@ class VoiceInputView @JvmOverloads constructor(
         backspaceButton = addButton("⌫") { onBackspaceCallback?.invoke() }.apply {
             contentDescription = context.getString(R.string.voice_backspace)
             textSize = 23f
+            setOnTouchListener { key, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        stopBackspaceRepeat()
+                        key.isPressed = true
+                        // The first deletion may empty the transcript and cancel this repeat.
+                        backspaceHandler.postDelayed(repeatBackspace, KeyboardView.BACKSPACE_INITIAL_DELAY)
+                        key.performClick()
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (event.x < 0 || event.x >= key.width || event.y < 0 || event.y >= key.height) {
+                            stopBackspaceRepeat()
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN ->
+                        stopBackspaceRepeat()
+                }
+                true
+            }
         }
         stopSendButton = addButton(context.getString(R.string.voice_stop_send)) {
             onFinishCallback?.invoke()
@@ -243,6 +274,7 @@ class VoiceInputView @JvmOverloads constructor(
     }
 
     fun setAutoCommit(enabled: Boolean) {
+        if (autoCommit != enabled) stopBackspaceRepeat()
         autoCommit = enabled
         updateButtonStates()
         setListeningStatus(false)
@@ -269,6 +301,7 @@ class VoiceInputView @JvmOverloads constructor(
     }
 
     fun setState(state: State) {
+        if (state != currentState) stopBackspaceRepeat()
         currentState = state
         visibility = if (state == State.HIDDEN) View.GONE else View.VISIBLE
         val download = state == State.DOWNLOADING
@@ -318,6 +351,8 @@ class VoiceInputView @JvmOverloads constructor(
         // late interim worker landing during PROCESSING/STOPPED must not overwrite
         // the committed review transcript. Final updates always apply.
         if (!isFinal && currentState != State.LISTENING) return
+        // A single hold must never cross between the review buffer and the editor.
+        if (!autoCommit && currentTranscript.isEmpty() != text.isEmpty()) stopBackspaceRepeat()
         currentTranscript = text
         transcriptText?.text = text
         transcriptText?.alpha = if (isFinal) 1.0f else 0.6f
@@ -333,11 +368,7 @@ class VoiceInputView @JvmOverloads constructor(
 
     fun getTranscript(): String = currentTranscript
 
-    fun clearTranscript() {
-        currentTranscript = ""
-        transcriptText?.text = ""
-        updateButtonStates()
-    }
+    fun clearTranscript() = setTranscript("")
 
     fun setDownloadProgress(progress: Int, statusMessage: String) {
         progressBar?.progress = progress
@@ -380,7 +411,18 @@ class VoiceInputView @JvmOverloads constructor(
         statusIcon?.alpha = 1f
     }
 
+    private fun stopBackspaceRepeat() {
+        backspaceHandler.removeCallbacks(repeatBackspace)
+        backspaceButton?.isPressed = false
+    }
+
+    override fun onDetachedFromWindow() {
+        stopBackspaceRepeat()
+        super.onDetachedFromWindow()
+    }
+
     fun refreshTheme() {
+        stopBackspaceRepeat()
         loadTheme()
         removeAllViews()
         buildView()

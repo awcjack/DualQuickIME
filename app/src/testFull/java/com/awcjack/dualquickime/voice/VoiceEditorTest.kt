@@ -2,6 +2,8 @@ package com.awcjack.dualquickime.voice
 
 import android.Manifest
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import com.awcjack.dualquickime.DualQuickInputMethodService
@@ -57,6 +59,78 @@ class VoiceEditorTest {
             unblock.countDown()
             awaitUi { editor.editable.toString() == "點解點" }
             ReflectionHelpers.getField<View>(overlay, "resetCancelButton").performClick()
+        }
+    }
+
+    @Test fun holdingBackspaceWhileListeningRepeatsUntilRelease() {
+        withDictation { _, editor, overlay, unblock ->
+            unblock.countDown()
+            awaitUi { editor.editable.toString() == "你好你好" }
+            val key = ReflectionHelpers.getField<View>(overlay, "backspaceButton")
+            val main = shadowOf(Looper.getMainLooper())
+            key.touch(MotionEvent.ACTION_DOWN)
+            assertEquals("你好你", editor.editable.toString())
+            main.idleFor(399, TimeUnit.MILLISECONDS)
+            assertEquals("你好你", editor.editable.toString())
+            main.idleFor(1, TimeUnit.MILLISECONDS)
+            assertEquals("你好", editor.editable.toString())
+            main.idleFor(50, TimeUnit.MILLISECONDS)
+            assertEquals("你", editor.editable.toString())
+            key.touch(MotionEvent.ACTION_UP)
+            main.idleFor(500, TimeUnit.MILLISECONDS)
+            assertEquals("你", editor.editable.toString())
+        }
+    }
+
+    @Test fun reviewHoldStopsAtEmptyTranscriptAndNextTapDeletesFromEditor() {
+        withDictation(continuous = false) { _, editor, overlay, _ ->
+            editor.commitText("原文", 1)
+            awaitUi { overlay.getTranscript() == "你好 你好" }
+            ReflectionHelpers.getField<View>(overlay, "stopSendButton").performClick()
+            val key = ReflectionHelpers.getField<View>(overlay, "backspaceButton")
+            awaitUi { key.visibility == View.VISIBLE && overlay.getTranscript() == "你好 你好 再見" }
+            key.touch(MotionEvent.ACTION_DOWN)
+            shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+            assertEquals("", overlay.getTranscript())
+            assertEquals("原文", editor.editable.toString())
+            key.touch(MotionEvent.ACTION_UP)
+            key.touch(MotionEvent.ACTION_DOWN)
+            key.touch(MotionEvent.ACTION_UP)
+            shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+            assertEquals("原", editor.editable.toString())
+        }
+    }
+
+    @Test fun cancelledTouchSlideOffAndClosingVoiceInputStopDeletion() {
+        withDictation { service, editor, overlay, unblock ->
+            unblock.countDown()
+            awaitUi { editor.editable.toString() == "你好你好" }
+            val key = ReflectionHelpers.getField<View>(overlay, "backspaceButton")
+            val main = shadowOf(Looper.getMainLooper())
+            key.touch(MotionEvent.ACTION_DOWN)
+            key.touch(MotionEvent.ACTION_CANCEL)
+            main.idleFor(500, TimeUnit.MILLISECONDS)
+            assertEquals("你好你", editor.editable.toString())
+            key.touch(MotionEvent.ACTION_DOWN)
+            key.touch(MotionEvent.ACTION_MOVE, x = -1f)
+            key.touch(MotionEvent.ACTION_UP)
+            main.idleFor(500, TimeUnit.MILLISECONDS)
+            assertEquals("你好", editor.editable.toString())
+            key.touch(MotionEvent.ACTION_DOWN)
+            service.onFinishInputView(true)
+            main.idleFor(500, TimeUnit.MILLISECONDS)
+            assertFalse(key.isPressed)
+            assertEquals("你", editor.editable.toString())
+        }
+    }
+
+    private fun View.touch(action: Int, x: Float = 1f) {
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, action, x, 1f, 0)
+        try {
+            assertTrue(dispatchTouchEvent(event))
+        } finally {
+            event.recycle()
         }
     }
 
