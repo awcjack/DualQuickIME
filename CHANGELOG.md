@@ -5,7 +5,7 @@ All notable changes to DualQuickIME will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.9.13] - 2026-12-31
 ### Added
 - **TinyASR Cantonese** brings offline Cantonese dictation to the full app with a download of about 42 MB.
 - **Qwen3-ASR Cantonese HK 1.7B** supports Hong Kong Cantonese mixed with English. It uses Koelony’s Q8_0 GGUF export and requires a 2.2 GB download, 64-bit Android and several GB of available RAM.
